@@ -1,0 +1,17 @@
+{
+  "type": "filament",
+  "name": "DESN1000 lab (Bambu PLA Basic @BBL P1S 0.4 nozzle)",
+  "from": "User",
+  "inherits": "",
+  "desn1000_note": "All settings are in machine.json (flattened project settings).",
+  "desn1000_source": {
+    "sourceFile": "lab-p1s.3mf",
+    "importedAt": "2026-11-28T13:07:55.437Z",
+    "printer": "Bambu Lab P1S 0.4 nozzle",
+    "process": "0.20mm Standard @BBL X1C",
+    "filament": "Bambu PLA Basic @BBL P1S 0.4 nozzle",
+    "printerModel": "Bambu Lab P1S",
+    "filamentType": "PLA",
+    "layerHeight": "0.2"
+  }
+}

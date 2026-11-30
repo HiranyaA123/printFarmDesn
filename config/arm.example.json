@@ -1,0 +1,140 @@
+{
+  "farm": {
+    "host": "127.0.0.1",
+    "port": 7071,
+    "heartbeatSeconds": 1,
+    "reconnectSeconds": 2
+  },
+  "paths": {
+    "data": "./data/arm",
+    "frames": "./runtime/frames",
+    "cycles": "./runtime/cycles",
+    "urdf": "./packages/arm/urdf/am-arm200.urdf"
+  },
+  "camera": {
+    "ffmpeg": "ffmpeg",
+    "format": "dshow",
+    "device": "",
+    "width": 1920,
+    "height": 1080,
+    "timeoutSeconds": 10
+  },
+  "vision": {
+    "mmPerPx": 0.5,
+    "plateSizeMm": [256, 256],
+    "diffThreshold": 0.12,
+    "brightThreshold": 0.75,
+    "openRadiusPx": 2,
+    "minBlobAreaMm2": 4,
+    "minClearAreaMm2": 25
+  },
+  "push": {
+    "pusherWidthMm": 20,
+    "safeMarginMm": 15,
+    "startMarginMm": 8,
+    "pushClearanceMm": 1.5,
+    "overshootMm": 10,
+    "dryRunLiftMm": 0,
+    "retractZMm": 170,
+    "pushSpeedMmS": 15,
+    "moveSpeedMmS": 60
+  },
+  "workspace": {
+    "xMinMm": -10,
+    "xMaxMm": 266,
+    "yMinMm": -30,
+    "yMaxMm": 266,
+    "zMaxMm": 220
+  },
+  "maxAttempts": 3,
+  "servo": {
+    "enabled": false,
+    "port": "",
+    "baud": 1000000,
+    "model": "STS3095 (ids 1-3) + STS3215 12V (ids 4-7)",
+    "timeoutMs": 50,
+    "countsPerRev": 4096,
+    "stepMm": 2,
+    "stepSpeedRaw": 400,
+    "poseSpeedRaw": 200,
+    "accRaw": 20,
+    "liftSpeedMmS": 30,
+    "toleranceCounts": 15,
+    "stepTimeoutSeconds": 2,
+    "poseTimeoutSeconds": 8,
+    "pollMs": 10,
+    "healthEverySeconds": 0.5,
+    "maxTempC": 60
+  },
+  "joints": [
+    {
+      "name": "shoulder_pan",
+      "urdfJoint": "left_shoulder_pan",
+      "id": 1,
+      "zeroCount": 2048,
+      "direction": 1,
+      "minCount": 1365,
+      "maxCount": 2731
+    },
+    {
+      "name": "shoulder_lift",
+      "urdfJoint": "left_shoulder_lift",
+      "id": 2,
+      "zeroCount": 2048,
+      "direction": 1,
+      "minCount": 1365,
+      "maxCount": 2731
+    },
+    {
+      "name": "elbow_flex",
+      "urdfJoint": "left_elbow_flex",
+      "id": 3,
+      "zeroCount": 2048,
+      "direction": 1,
+      "minCount": 1365,
+      "maxCount": 2731
+    },
+    {
+      "name": "wrist_flex",
+      "urdfJoint": "left_wrist_flex",
+      "id": 4,
+      "zeroCount": 2048,
+      "direction": 1,
+      "minCount": 1365,
+      "maxCount": 2731
+    },
+    {
+      "name": "wrist_yaw",
+      "urdfJoint": "left_wrist_yaw_joint",
+      "id": 5,
+      "zeroCount": 2048,
+      "direction": 1,
+      "minCount": 1365,
+      "maxCount": 2731
+    },
+    {
+      "name": "wrist_roll",
+      "urdfJoint": "left_wrist_roll",
+      "id": 6,
+      "zeroCount": 2048,
+      "direction": 1,
+      "minCount": 1365,
+      "maxCount": 2731
+    },
+    {
+      "name": "gripper",
+      "urdfJoint": "left_gripper",
+      "id": 7,
+      "zeroCount": 2048,
+      "direction": 1,
+      "minCount": 1365,
+      "maxCount": 2731
+    }
+  ],
+  "tool": {
+    "parentLink": "left_Fixed_Jaw",
+    "offsetMm": [0, 0, 0],
+    "downAxis": [0, 0, 1],
+    "gripperRad": 0
+  }
+}

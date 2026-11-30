@@ -1,0 +1,61 @@
+# Copy to config/farm.yaml. Secrets come from .env through ${VAR}.
+portal:
+  baseUrl: http://localhost:8080 # same mini PC; the portal is reached by students via Cloudflare Tunnel
+  farmToken: ${FARM_TOKEN}
+  pollSeconds: 5
+
+slicer:
+  executable: 'C:/Program Files/OrcaSlicer/orca-slicer.exe' # OrcaSlicer 2.5.2, official installer; TODO(verify) path on the mini PC
+  datadir: ./runtime/orca-datadir # isolated, so the GUI's settings never leak in
+  profiles:
+    machine: ./config/profiles/machine.json
+    process: ./config/profiles/process.json
+    filament: ./config/profiles/filament.json
+  timeoutSeconds: 300
+  concurrency: 1
+  lowPriority: true
+  orientationCandidates: 4 # auto + up to 3 flat-face orientations
+  minFaceAreaMm2: 25 # PLACEHOLDER: smallest flat face worth trying as the base
+  supportPenaltySecondsPerGram: 600 # PLACEHOLDER: the k in score = time + k × support grams
+
+ai:
+  enabled: false # off until UNSW approves
+  provider: anthropic # anthropic | mock
+  model: claude-haiku-5-5
+  apiKey: ${ANTHROPIC_API_KEY:-} # only needed when enabled
+  timeoutSeconds: 30
+  maxRetries: 1
+
+printers:
+  - id: p1
+    name: 'P1S 1'
+    host: 192.168.50.11 # fixed IP on the printer router
+    serial: ${P1_SERIAL}
+    accessCode: ${P1_ACCESS_CODE}
+    armEnabled: false
+    useAms: false # TODO(verify) AMS or external spool
+    driver: bambu # bambu | sim (a simulated printer, for trying the farm without hardware)
+
+cycle:
+  coolBedC: 35 # PLACEHOLDER: measure in Phase 0
+  maxAttempts: 3
+  requireDemoConfirm: true # Phase 3: a demo confirms each camera "clear"
+
+arm:
+  bridgeHost: 127.0.0.1
+  bridgePort: 7071
+  heartbeatTimeoutSeconds: 3
+  mode: advisory # advisory: the camera only looks (Phase 2); active: the arm clears plates (Phase 3+)
+
+dispatch:
+  startTimeoutSeconds: 90 # the printer must report PREPARE/RUNNING within this
+  simPrintSeconds: 20 # only for driver: sim
+
+tv:
+  port: 8090
+  host: 0.0.0.0 # shows job numbers only, never names (safety invariant 7)
+  framesDir: ./runtime/frames
+
+paths:
+  data: ./data/farm
+  runtime: ./runtime

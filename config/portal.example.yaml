@@ -1,0 +1,27 @@
+# Copy to config/portal.yaml. Secrets come from .env through ${VAR}.
+port: 8080
+publicBaseUrl: https://print.example.edu.au # TODO(verify) the Cloudflare Tunnel hostname
+authMode: pin # pin | dev (dev is refused when NODE_ENV=production)
+
+# Team dropdown: every stream × letter, e.g. 1A … 4O (60 teams).
+teams:
+  streams: [1, 2, 3, 4]
+  letters: ABCDEFGHIJKLMNO
+
+# The first visitor for a team sets its six-digit PIN.
+pin:
+  maxFailedAttempts: 20 # per team, across all IPs
+  windowMinutes: 15
+
+# One shared login for all demos, on the separate /demo portal.
+demo:
+  username: demo
+  password: ${DEMO_PASSWORD}
+
+sessionSecret: ${SESSION_SECRET}
+farmToken: ${FARM_TOKEN}
+uploadLimitMb: 50
+retentionDays: 0 # days after a job finishes before its model is pruned; 0 = keep forever
+
+paths:
+  data: ./data/portal # models, views and photos live here on the mini PC's disk

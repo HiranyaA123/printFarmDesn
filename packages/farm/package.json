@@ -1,0 +1,21 @@
+{
+  "name": "@print-farm/farm",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
+    "@fastify/websocket": "^11.3.7",
+    "@print-farm/shared": "*",
+    "basic-ftp": "^6.2.6",
+    "better-sqlite3": "^13.2.0",
+    "dotenv": "^18.0.10",
+    "execa": "^10.2.1",
+    "fast-xml-parser": "^5.12.1",
+    "fastify": "^5.12.8",
+    "jszip": "^3.10.2",
+    "mqtt": "^5.16.1",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  }
+}

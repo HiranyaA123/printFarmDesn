@@ -1,0 +1,3 @@
+{ "type": "machine", "name": "probe machine", "from": "User", "version": "2.5.2.0",
+  "printable_area": ["0x0", "256x0", "256x256", "0x256"], "printable_height": "250",
+  "layer_change_gcode": "G92 E0", "use_relative_e_distances": "1", "nozzle_diameter": ["0.4"] }

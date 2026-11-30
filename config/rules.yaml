@@ -1,0 +1,71 @@
+# Every limit is a placeholder until the course convenor sets it.
+plate:
+  sizeMm: [256, 256]
+  marginMm: 5
+  partSpacingMm: 6 # PLACEHOLDER: room for brim/supports between neighbouring parts
+  exclusions:
+    - { xMm: 0, yMm: 0, wMm: 18, hMm: 28 } # TODO(verify) P1S front-left no-print zone
+  flexZone: # PLACEHOLDER: the automatic plate flexer is not designed yet (BUILD_SPEC 12.4)
+    enabled: true
+    corner: back-right # PLACEHOLDER
+    widthMm: 80 # PLACEHOLDER
+    depthMm: 80 # PLACEHOLDER
+    maxPartFootprintMm: [40, 40] # PLACEHOLDER: only parts this small go in the zone
+    maxPartHeightMm: 30 # PLACEHOLDER
+
+# Tear-away team tag (BUILD_SPEC 12.5). All PLACEHOLDER until a test print.
+tag:
+  layerHeightMm: 0.2
+  layers: 2 # tag plate thickness in layers (0.4 mm)
+  charHeightMm: 6 # cut-through characters, e.g. "4L"
+  strokeMm: 1.0 # character stroke width (at least two 0.42 mm lines)
+  borderMm: 1.5 # solid rim around the characters
+  gapMm: 1.5 # space between tag and part
+  bridgeWidthMm: 2.0
+  bridgeLayers: 2
+  notchWidthMm: 0.8 # weak point at the part's edge, so it breaks there cleanly
+  notchLayers: 1
+  overlapMm: 0.3 # how far the notch fuses into the part's outer wall
+
+# What teams may choose at upload (BUILD_SPEC 12.8). Everything else comes from the
+# lab's OrcaSlicer profile. Values are for the 0.4 mm nozzle. PLACEHOLDER: the lab decides.
+studentSettings:
+  layerHeightsMm: [0.12, 0.16, 0.2, 0.24, 0.28]
+  wallLoops: { min: 1, max: 6 }
+  infillPercent: { min: 0, max: 100, step: 5 }
+  infillPatterns:
+    [
+      grid,
+      gyroid,
+      cubic,
+      honeycomb,
+      triangles,
+      lightning,
+      line,
+      rectilinear,
+      crosshatch,
+      adaptivecubic,
+    ]
+  topLayers: { min: 2, max: 10 }
+  bottomLayers: { min: 2, max: 10 }
+  supports: [off, normal, tree]
+  ironingAllowed: true
+  defaults:
+    layerHeightMm: 0.2
+    wallLoops: 2
+    infillPercent: 15
+    infillPattern: grid
+    topLayers: 4
+    bottomLayers: 3
+    supports: normal
+    ironing: false
+
+maxHeightMm: 150 # PLACEHOLDER: must be below the bed park clearance
+maxPrintMinutes: 240 # PLACEHOLDER
+maxFilamentG: 100 # PLACEHOLDER
+maxSupportShare: 0.30 # PLACEHOLDER
+units:
+  minLongestSideMm: 2 # smaller → probably exported in inches or metres
+  maxLongestSideMm: 1000
+mesh:
+  requireWatertight: true

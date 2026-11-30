@@ -1,0 +1,372 @@
+// Demo portal API: shared demo login, approval queue, printers and commands,
+// ready shelf, team PIN resets and the activity log (BUILD_SPEC 6.2 Demo UI, 12.3).
+import type { FastifyInstance } from 'fastify';
+import { randomUUID } from 'node:crypto';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { JOB_STATES, printerRecordSchema } from '@print-farm/shared';
+import {
+  createSession,
+  DEMO_SESSION_HOURS,
+  endTeamSessions,
+  recentFailures,
+  recordFailure,
+  sameSecret,
+} from './auth.ts';
+import { activity, COMMAND_TYPES, commands, farmStatus, jobs, teams } from './db.ts';
+import { applyJobEvent, demoJobView, getJob, HttpError, logActivity } from './jobs.ts';
+import { requireDemo, sessionCookie, type Ctx } from './app.ts';
+
+/** The farm reports at least every pollSeconds; after this the snapshot is shown as stale. */
+export const STATUS_STALE_MS = 60_000;
+/** A plate can't be declared clear while the printer may still be using it. */
+export const BUSY_GCODE_STATES = ['PREPARE', 'RUNNING', 'PAUSE'];
+const ON_PRINTER = ['dispatching', 'printing', 'cooling', 'clearing', 'needs_demo'] as const;
+
+export function farmSnapshotSchema() {
+  return z.object({
+    printers: z.array(printerRecordSchema).max(50),
+    arm: z
+      .object({
+        online: z.boolean(),
+        state: z.string().max(40).nullable(),
+        mode: z.enum(['advisory', 'active']).nullable(),
+        agreementRate: z.number().min(0).max(1).nullable(),
+      })
+      .nullable()
+      .default(null),
+  });
+}
+
+export function registerDemoRoutes(app: FastifyInstance, ctx: Ctx) {
+  const { db } = ctx;
+
+  app.post('/api/demo/login', async (req, reply) => {
+    const body = z
+      .object({
+        username: z.string().max(100),
+        password: z.string().max(200),
+        name: z
+          .string()
+          .trim()
+          .min(1, 'Type your name so the activity log shows who did what.')
+          .max(60),
+      })
+      .parse(req.body);
+    if (
+      recentFailures(db, 'demo', ctx.now(), ctx.config.pin.windowMinutes) >=
+      ctx.config.pin.maxFailedAttempts
+    )
+      throw new HttpError(429, 'Too many wrong passwords. Wait and try again.');
+    const ok =
+      sameSecret(body.username, ctx.config.demo.username) &&
+      sameSecret(body.password, ctx.config.demo.password);
+    if (!ok) {
+      recordFailure(db, 'demo', ctx.now());
+      throw new HttpError(401, 'Wrong username or password.');
+    }
+    sessionCookie(
+      reply,
+      ctx,
+      createSession(db, ctx.now(), { kind: 'demo', demoName: body.name }),
+      DEMO_SESSION_HOURS * 3600
+    );
+    logActivity(db, ctx.now(), `demo:${body.name}`, 'demo.signed_in', 'demo');
+    return { ok: true, name: body.name };
+  });
+
+  app.get('/api/demo/counts', async (req) => {
+    requireDemo(req);
+    const rows = db
+      .select({ state: jobs.state, n: sql<number>`count(*)` })
+      .from(jobs)
+      .groupBy(jobs.state)
+      .all();
+    return Object.fromEntries(JOB_STATES.map((s) => [s, rows.find((r) => r.state === s)?.n ?? 0]));
+  });
+
+  app.get('/api/demo/queue', async (req) => {
+    requireDemo(req);
+    return db
+      .select()
+      .from(jobs)
+      .where(eq(jobs.state, 'awaiting_approval'))
+      .orderBy(asc(jobs.createdAt))
+      .all()
+      .map((j) => demoJobView(db, j));
+  });
+
+  app.get('/api/demo/jobs', async (req) => {
+    requireDemo(req);
+    const q = z
+      .object({ state: z.enum(JOB_STATES).optional(), team: z.string().max(4).optional() })
+      .parse(req.query);
+    const where = [
+      ...(q.state ? [eq(jobs.state, q.state)] : []),
+      ...(q.team ? [eq(jobs.teamId, q.team.toUpperCase())] : []),
+    ];
+    return db
+      .select()
+      .from(jobs)
+      .where(where.length ? and(...where) : undefined)
+      .orderBy(q.state === 'ready' ? asc(jobs.updatedAt) : desc(jobs.createdAt))
+      .limit(500)
+      .all()
+      .map((j) => demoJobView(db, j));
+  });
+
+  app.get('/api/demo/jobs/:id', async (req) => {
+    requireDemo(req);
+    return demoJobView(db, getJob(db, (req.params as { id: string }).id));
+  });
+
+  // Approve, optionally choosing a different slicer candidate (orientation).
+  app.post('/api/demo/jobs/:id/approve', async (req) => {
+    const auth = requireDemo(req);
+    const { candidateId } = z
+      .object({ candidateId: z.string().max(40).optional() })
+      .parse(req.body ?? {});
+    const job = getJob(db, (req.params as { id: string }).id);
+    const report = job.checkReport;
+    const chosen = candidateId ?? report?.chosenId ?? null;
+    if (!report || !chosen || !report.candidates.some((c) => c.id === chosen && c.ok))
+      throw new HttpError(409, 'Choose a candidate that sliced successfully before approving.');
+    const at = ctx.now().toISOString();
+    const by = `demo:${auth.demoName}`;
+    return demoJobView(
+      db,
+      applyJobEvent(ctx, job.id, 'approve', by, {
+        patch: {
+          chosenCandidateId: chosen,
+          approvedAt: at,
+          demoDecision: { by, at, decision: 'approved', message: '' },
+        },
+        detail: { candidateId: chosen },
+      })
+    );
+  });
+
+  app.post('/api/demo/jobs/:id/reject', async (req) => {
+    const auth = requireDemo(req);
+    const { message } = z
+      .object({
+        message: z.string().trim().min(5, 'Tell the team why, so they can fix it.').max(2000),
+      })
+      .parse(req.body);
+    const by = `demo:${auth.demoName}`;
+    const job = applyJobEvent(ctx, (req.params as { id: string }).id, 'reject', by, {
+      reason: message,
+      patch: { demoDecision: { by, at: ctx.now().toISOString(), decision: 'rejected', message } },
+    });
+    return demoJobView(db, job);
+  });
+
+  // A failed print goes back in the queue on its own (BUILD_SPEC 12.4); the farm
+  // plans it onto a new plate. Approval and the chosen orientation are kept.
+  app.post('/api/demo/jobs/:id/requeue', async (req) => {
+    const auth = requireDemo(req);
+    return demoJobView(
+      db,
+      applyJobEvent(ctx, (req.params as { id: string }).id, 'requeue', `demo:${auth.demoName}`, {
+        patch: { plateId: null, printerId: null, failureReason: null },
+      })
+    );
+  });
+
+  app.post('/api/demo/jobs/:id/collected', async (req) => {
+    const auth = requireDemo(req);
+    return demoJobView(
+      db,
+      applyJobEvent(ctx, (req.params as { id: string }).id, 'collected', `demo:${auth.demoName}`)
+    );
+  });
+
+  app.get('/api/demo/printers', async (req) => {
+    requireDemo(req);
+    const row = db.select().from(farmStatus).where(eq(farmStatus.id, 1)).get();
+    const pending = db
+      .select()
+      .from(commands)
+      .where(isNull(commands.ackedAt))
+      .orderBy(asc(commands.createdAt))
+      .all();
+    const recent = db.select().from(commands).orderBy(desc(commands.createdAt)).limit(20).all();
+    // Which prints are on each printer, so a demo knows whose parts they are removing.
+    const onPrinters = db
+      .select({
+        id: jobs.id,
+        number: jobs.number,
+        teamId: jobs.teamId,
+        title: jobs.title,
+        state: jobs.state,
+        printerId: jobs.printerId,
+      })
+      .from(jobs)
+      .where(inArray(jobs.state, [...ON_PRINTER]))
+      .orderBy(asc(jobs.number))
+      .all();
+    return {
+      snapshot: row?.snapshot ?? null,
+      updatedAt: row?.updatedAt ?? null,
+      stale: !row || ctx.now().getTime() - new Date(row.updatedAt).getTime() > STATUS_STALE_MS,
+      pending,
+      recent,
+      jobs: onPrinters,
+    };
+  });
+
+  // Printer actions become commands the farm executes and acknowledges (BUILD_SPEC 6.2).
+  app.post('/api/demo/commands', async (req) => {
+    const auth = requireDemo(req);
+    const body = z
+      .object({
+        type: z.enum(COMMAND_TYPES),
+        printerId: z.string().regex(/^[a-z0-9-]+$/),
+        confirm: z.boolean().optional(),
+      })
+      .parse(req.body);
+    if (body.type === 'plate_cleared' && body.confirm !== true)
+      throw new HttpError(400, 'Confirm that the plate is empty and clean first.');
+    const row = db.select().from(farmStatus).where(eq(farmStatus.id, 1)).get();
+    const snapshot = row ? farmSnapshotSchema().safeParse(row.snapshot) : null;
+    const printer = snapshot?.success
+      ? snapshot.data.printers.find((p) => p.id === body.printerId)
+      : undefined;
+    if (!printer) throw new HttpError(409, 'That printer is not reported by the farm right now.');
+    // The farm enforces this too (safety invariants, BUILD_SPEC 10); refuse it here first.
+    if (body.type === 'plate_cleared' && BUSY_GCODE_STATES.includes(printer.gcodeState ?? ''))
+      throw new HttpError(409, `${printer.name} is still printing. Wait until it has finished.`);
+    const duplicate = db
+      .select()
+      .from(commands)
+      .where(
+        and(
+          eq(commands.printerId, body.printerId),
+          eq(commands.type, body.type),
+          isNull(commands.ackedAt)
+        )
+      )
+      .get();
+    if (duplicate) return duplicate;
+    const command = {
+      id: randomUUID(),
+      type: body.type,
+      printerId: body.printerId,
+      by: `demo:${auth.demoName}`,
+      createdAt: ctx.now().toISOString(),
+    };
+    db.insert(commands).values(command).run();
+    logActivity(db, ctx.now(), command.by, `command.${body.type}`, body.printerId, {
+      commandId: command.id,
+    });
+    return command;
+  });
+
+  // Things a demo should act on now (BUILD_SPEC M5 "error alerts to demos").
+  app.get('/api/demo/alerts', async (req) => {
+    requireDemo(req);
+    const now = ctx.now().getTime();
+    const alerts: Array<{ level: 'bad' | 'warn'; message: string }> = [];
+    const row = db.select().from(farmStatus).where(eq(farmStatus.id, 1)).get();
+    if (!row || now - new Date(row.updatedAt).getTime() > STATUS_STALE_MS)
+      alerts.push({
+        level: 'bad',
+        message: row
+          ? `The farm computer has not reported since ${new Date(row.updatedAt).toLocaleTimeString('en-AU', { timeZone: 'Australia/Sydney' })}. Check it is running.`
+          : 'The farm computer has not reported yet.',
+      });
+    const snapshot = row ? farmSnapshotSchema().safeParse(row.snapshot) : null;
+    for (const p of snapshot?.success ? snapshot.data.printers : []) {
+      if (!p.online) alerts.push({ level: 'warn', message: `${p.name} is offline.` });
+      else if (p.errors.length)
+        alerts.push({ level: 'bad', message: `${p.name} reports: ${p.errors.join(', ')}` });
+    }
+    const since = (ms: number) => new Date(now - ms).toISOString();
+    const failed = db
+      .select({ number: jobs.number })
+      .from(jobs)
+      .where(and(eq(jobs.state, 'failed'), sql`${jobs.updatedAt} > ${since(86_400_000)}`))
+      .all();
+    if (failed.length)
+      alerts.push({
+        level: 'bad',
+        message: `${failed.length} print${failed.length > 1 ? 's' : ''} failed in the last day (#${failed.map((j) => j.number).join(', #')}).`,
+      });
+    const waiting = db
+      .select({ number: jobs.number, printerId: jobs.printerId })
+      .from(jobs)
+      .where(and(eq(jobs.state, 'needs_demo'), sql`${jobs.updatedAt} < ${since(30 * 60_000)}`))
+      .all();
+    for (const printerId of new Set(waiting.map((j) => j.printerId)))
+      alerts.push({
+        level: 'warn',
+        message: `Finished parts have waited over 30 minutes to be removed from ${printerId ?? 'a printer'}.`,
+      });
+    const queue =
+      db
+        .select({ n: sql<number>`count(*)` })
+        .from(jobs)
+        .where(
+          and(eq(jobs.state, 'awaiting_approval'), sql`${jobs.createdAt} < ${since(2 * 3_600_000)}`)
+        )
+        .get()?.n ?? 0;
+    if (queue)
+      alerts.push({
+        level: 'warn',
+        message: `${queue} print${queue > 1 ? 's have' : ' has'} waited over 2 hours for approval.`,
+      });
+    return alerts;
+  });
+
+  app.get('/api/demo/teams', async (req) => {
+    requireDemo(req);
+    const rows = db.select({ id: teams.id, pinSetAt: teams.pinSetAt }).from(teams).all();
+    const counts = db
+      .select({
+        teamId: jobs.teamId,
+        n: sql<number>`count(*)`,
+        done: sql<number>`sum(${jobs.state} IN ('ready','collected'))`,
+      })
+      .from(jobs)
+      .groupBy(jobs.teamId)
+      .all();
+    return ctx.teams.map((id) => {
+      const c = counts.find((x) => x.teamId === id);
+      return {
+        id,
+        pinSetAt: rows.find((r) => r.id === id)?.pinSetAt ?? null,
+        jobs: c?.n ?? 0,
+        completed: c?.done ?? 0,
+      };
+    });
+  });
+
+  app.post('/api/demo/teams/:id/reset-pin', async (req) => {
+    const auth = requireDemo(req);
+    const id = (req.params as { id: string }).id;
+    if (!ctx.teams.includes(id)) throw new HttpError(404, 'Team not found.');
+    db.$client.transaction(() => {
+      db.update(teams).set({ pinHash: null, pinSetAt: null }).where(eq(teams.id, id)).run();
+      endTeamSessions(db, id);
+      logActivity(db, ctx.now(), `demo:${auth.demoName}`, 'team.pin_reset', id);
+    })();
+    return { ok: true };
+  });
+
+  app.get('/api/demo/activity', async (req) => {
+    requireDemo(req);
+    const { limit, before } = z
+      .object({
+        limit: z.coerce.number().int().min(1).max(500).default(200),
+        before: z.coerce.number().int().optional(),
+      })
+      .parse(req.query);
+    return db
+      .select()
+      .from(activity)
+      .where(before ? sql`${activity.id} < ${before}` : undefined)
+      .orderBy(desc(activity.id))
+      .limit(limit)
+      .all();
+  });
+}

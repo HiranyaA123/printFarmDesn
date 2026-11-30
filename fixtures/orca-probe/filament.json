@@ -1,0 +1,1 @@
+{ "type": "filament", "name": "probe pla", "from": "User", "version": "2.5.2.0", "filament_type": ["PLA"], "filament_density": ["1.24"], "filament_diameter": ["1.75"] }
