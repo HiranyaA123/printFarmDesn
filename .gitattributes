@@ -1,0 +1,5 @@
+# Keep LF line endings on every machine (Prettier checks for them).
+* text=auto eol=lf
+*.stl binary
+*.3mf binary
+*.png binary
