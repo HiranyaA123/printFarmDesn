@@ -8,6 +8,7 @@ import {
   formatMinutes,
   formatTime,
   Header,
+  Hero,
   Notice,
   STATE_LABEL,
   StateChip,
@@ -55,9 +56,11 @@ function DemoLogin({ devMode, onDone }: { devMode: boolean; onDone: () => void }
   }
   return (
     <main className="narrow">
-      <Header title="Demo portal" subtitle="DESN1000 Print Farm" />
-      <section className="card">
-        <h1>Demo sign-in</h1>
+      <Header context="Demo portal" />
+      <Hero eyebrow="Staff only" title="Demo sign-in">
+        Approve prints, run the printers and hand out parts.
+      </Hero>
+      <section className="card login">
         <form onSubmit={submit} className="stack">
           <Field label="Username">
             <input
@@ -125,10 +128,12 @@ function DemoHome({ name, onLogout }: { name: string; onLogout: () => void }) {
   return (
     <main className="wide">
       <Header
-        title="Demo portal"
-        subtitle={`Signed in as ${name}`}
+        context={`Demo · ${name}`}
         right={
-          <button onClick={() => api('/api/logout', { body: {} }).finally(onLogout)}>
+          <button
+            className="ghost"
+            onClick={() => api('/api/logout', { body: {} }).finally(onLogout)}
+          >
             Sign out
           </button>
         }
@@ -202,7 +207,12 @@ function ApprovalCard({ job, onDone }: { job: DemoJobView; onDone: () => void })
           </h2>
           <p className="muted small">Uploaded {formatTime(job.createdAt)}</p>
         </div>
-        {flags.length > 0 && <span className="chip chip-warn">AI flagged {flags.length}</span>}
+        {flags.length > 0 && (
+          <span className="chip chip-warn">
+            <i aria-hidden="true" />
+            AI flagged {flags.length}
+          </span>
+        )}
       </div>
       {job.studentNote && <p className="student-note">“{job.studentNote}”</p>}
       {job.printSettings && (
@@ -272,7 +282,11 @@ function ApprovalCard({ job, onDone }: { job: DemoJobView; onDone: () => void })
           {report.ai.demoNote && <p>{report.ai.demoNote}</p>}
           {flags.map((f, i) => (
             <p key={i} className="small">
-              <span className="chip chip-warn">{f.type.replace('_', ' ')}</span> {f.detail}
+              <span className="chip chip-warn">
+                <i aria-hidden="true" />
+                {f.type.replace('_', ' ')}
+              </span>{' '}
+              {f.detail}
             </p>
           ))}
         </div>
@@ -396,12 +410,18 @@ function Printers() {
               <div className="printer-head">
                 <h2>{p.name}</h2>
                 <span className={`chip ${p.plateClear ? 'chip-good' : 'chip-warn'}`}>
+                  <i aria-hidden="true" />
                   {p.plateClear ? 'Plate clear' : 'Plate not clear'}
                 </span>
               </div>
               <p>
                 <strong>{p.online ? (p.gcodeState ?? 'Unknown') : 'Offline'}</strong>
-                {p.paused && <span className="chip chip-warn">New jobs paused</span>}
+                {p.paused && (
+                  <span className="chip chip-warn">
+                    <i aria-hidden="true" />
+                    New jobs paused
+                  </span>
+                )}
               </p>
               {p.progressPct !== null && (
                 <div className="progress small" aria-label={`${p.progressPct}% done`}>

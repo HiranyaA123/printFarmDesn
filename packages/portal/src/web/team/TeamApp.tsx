@@ -16,6 +16,7 @@ import {
   formatMinutes,
   formatTime,
   Header,
+  Hero,
   Notice,
   StateChip,
   Timeline,
@@ -90,10 +91,12 @@ function TeamLogin({ devMode, onDone }: { devMode: boolean; onDone: () => void }
 
   return (
     <main className="narrow">
-      <Header title="DESN1000 Print Farm" />
-      <section className="card">
-        <h1>Sign in with your team</h1>
-        <p className="muted">Everyone in a team shares one six-digit PIN.</p>
+      <Header />
+      <Hero eyebrow="DESN1000 · UNSW Sydney" title="Print your part.">
+        Upload an STL. The farm checks it, prints it, and you collect it.
+      </Hero>
+      <section className="card login">
+        <h2>Sign in with your team</h2>
         <form onSubmit={submit} className="stack">
           <Field label="Your team">
             <select
@@ -203,17 +206,20 @@ function TeamHome({ teamId, onLogout }: { teamId: string; onLogout: () => void }
   return (
     <main>
       <Header
-        title="DESN1000 Print Farm"
-        subtitle={`Team ${teamId}`}
+        context={`Team ${teamId}`}
         right={
           <>
-            <a className="button" href="#/">
+            <a className={`button ghost${page ? '' : ' current'}`} href="#/">
               My prints
             </a>
-            <a className="button primary" href="#/new">
-              New print
-            </a>
-            <button onClick={logout}>Sign out</button>
+            {page && page !== 'new' && (
+              <a className="button primary" href="#/new">
+                New print
+              </a>
+            )}
+            <button className="ghost" onClick={logout}>
+              Sign out
+            </button>
           </>
         }
       />
@@ -222,13 +228,13 @@ function TeamHome({ teamId, onLogout }: { teamId: string; onLogout: () => void }
       ) : page === 'jobs' && id ? (
         <JobDetail id={id} />
       ) : (
-        <JobList />
+        <JobList teamId={teamId} />
       )}
     </main>
   );
 }
 
-function JobList() {
+function JobList({ teamId }: { teamId: string }) {
   const [jobs, setJobs] = useState<TeamJobView[] | null>(null);
   const [error, setError] = useState('');
   usePoll(
@@ -237,23 +243,44 @@ function JobList() {
   );
   if (error) return <Notice tone="bad">{error}</Notice>;
   if (!jobs) return <p className="loading">Loading your prints…</p>;
+  const active = jobs.filter((j) => !['collected', 'cancelled', 'rejected'].includes(j.state));
+  const ready = jobs.filter((j) => j.state === 'ready').length;
+  const hero = (
+    <Hero
+      eyebrow={`Team ${teamId}`}
+      title="Your prints"
+      actions={
+        <a className="button inverse big" href="#/new">
+          + New print
+        </a>
+      }
+    >
+      {jobs.length === 0
+        ? 'Nothing yet. Upload an STL of your part to get started.'
+        : `${active.length} in progress${ready ? ` · ${ready} ready to collect` : ''}`}
+    </Hero>
+  );
   if (!jobs.length)
     return (
-      <section className="card empty">
-        <h1>No prints yet</h1>
-        <p>
-          Upload an STL of your part. The farm checks it, a demo approves it, and you will see here
-          when it is ready.
-        </p>
-        <a className="button primary" href="#/new">
-          Upload your first print
-        </a>
-      </section>
+      <>
+        {hero}
+        <section className="card empty">
+          <h2>No prints yet</h2>
+          <p>
+            Upload an STL of your part. The farm checks it, a demo approves it, and you will see
+            here when it is ready.
+          </p>
+          <a className="button primary" href="#/new">
+            Upload your first print
+          </a>
+        </section>
+      </>
     );
   return (
     <section>
+      {hero}
       <Updates />
-      <h1>Your team’s prints</h1>
+      <h2 className="section-title">All prints</h2>
       <ul className="job-list">
         {jobs.map((j) => (
           <li key={j.id}>
@@ -331,7 +358,7 @@ function Updates() {
             <StateChip state={u.state} />
             <a href={`#/jobs/${u.jobId}`}>{u.message}</a>
             {u.reason && <span className="muted small"> {u.reason}</span>}
-            <span className="muted small"> · {formatTime(u.at)}</span>
+            <span className="muted small">{formatTime(u.at)}</span>
           </li>
         ))}
       </ul>
@@ -563,8 +590,9 @@ function NewPrint({ previousJobId }: { previousJobId: string | null }) {
   const longest = model ? Math.max(...model.sizeMm) : 0;
   return (
     <section>
-      <h1>{previousJobId ? 'Upload a new version' : 'New print'}</h1>
-      <p className="muted">White PLA only. One part per upload. Sizes are read in millimetres.</p>
+      <Hero eyebrow="Upload" title={previousJobId ? 'Upload a new version' : 'New print'}>
+        White PLA only. One part per upload. Sizes are read in millimetres.
+      </Hero>
       <form onSubmit={submit} className="upload">
         <div
           className={`dropzone ${dragging ? 'dragging' : ''}`}

@@ -39,7 +39,24 @@ const TONE: Record<JobState, 'neutral' | 'info' | 'good' | 'warn' | 'bad'> = {
 };
 
 export function StateChip({ state, label }: { state: JobState; label?: string }) {
-  return <span className={`chip chip-${TONE[state]}`}>{label ?? STATE_LABEL[state]}</span>;
+  return (
+    <span className={`chip chip-${TONE[state]}`}>
+      <i aria-hidden="true" />
+      {label ?? STATE_LABEL[state]}
+    </span>
+  );
+}
+
+/** The Print Farm mark: stacked print layers on UNSW yellow. */
+export function BrandMark({ size = 32 }: { size?: number }) {
+  return (
+    <svg className="brand-mark" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
+      <rect width="32" height="32" rx="8" fill="#FFE600" />
+      <rect x="7" y="20" width="18" height="4" rx="1.5" fill="#000" />
+      <rect x="9" y="14" width="14" height="4" rx="1.5" fill="#000" />
+      <rect x="11" y="8" width="10" height="4" rx="1.5" fill="#000" />
+    </svg>
+  );
 }
 
 export const formatTime = (iso: string) =>
@@ -126,27 +143,53 @@ export function Timeline({
   );
 }
 
-export function Header({
+/** The full-width UNSW-yellow band at the top of a page. */
+export function Hero({
+  eyebrow,
   title,
-  subtitle,
+  children,
+  actions,
+}: {
+  eyebrow?: string;
+  title: string;
+  children?: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <section className="hero">
+      <div className="hero-text">
+        {eyebrow && <p className="eyebrow">{eyebrow}</p>}
+        <h1>{title}</h1>
+        {children && <div className="hero-lead">{children}</div>}
+      </div>
+      {actions && <div className="hero-actions">{actions}</div>}
+    </section>
+  );
+}
+
+export function Header({
+  context,
+  home = '#/',
   right,
 }: {
-  title: string;
-  subtitle?: string;
+  /** Who is signed in, e.g. "Team 4L" or "Demo · Sam". */
+  context?: string;
+  home?: string;
   right?: ReactNode;
 }) {
   return (
     <header className="topbar">
-      <div className="brand">
-        <span className="brand-mark" aria-hidden="true">
-          ▦
+      <a className="brand" href={home} aria-label="Print Farm home">
+        <BrandMark />
+        <span className="brand-text">
+          <strong>Print Farm</strong>
+          <span>UNSW · DESN1000</span>
         </span>
-        <div>
-          <strong>{title}</strong>
-          {subtitle && <span className="muted"> · {subtitle}</span>}
-        </div>
+      </a>
+      <div className="topbar-right">
+        {context && <span className="context">{context}</span>}
+        {right}
       </div>
-      <div className="topbar-right">{right}</div>
     </header>
   );
 }

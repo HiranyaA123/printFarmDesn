@@ -60,7 +60,7 @@ describe('TV dashboard', () => {
     try {
       const a = app.server.address();
       const base = `127.0.0.1:${typeof a === 'object' && a ? a.port : 0}`;
-      expect(await (await fetch(`http://${base}/tv`)).text()).toMatch(/DESN1000 Print Farm/);
+      expect(await (await fetch(`http://${base}/tv`)).text()).toMatch(/Print Farm · UNSW DESN1000/);
       expect((await fetch(`http://${base}/frames/p1.png`)).headers.get('content-type')).toBe(
         'image/png'
       );
