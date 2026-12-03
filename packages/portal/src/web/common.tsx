@@ -48,7 +48,7 @@ export function StateChip({ state, label }: { state: JobState; label?: string })
 }
 
 /** Where the official UNSW logo goes (packages/portal/src/web/public/brand/); RUNBOOK "Branding". */
-const UNSW_LOGO_FILES = ['/brand/unsw-logo.svg', '/brand/unsw-logo.png'];
+const UNSW_LOGO_FILES = ['/brand/unsw-logo.png', '/brand/unsw-logo.svg'];
 
 /** The UNSW logo if its file is there; plain text until it is (BUILD_SPEC 12.13). */
 export function UnswLogo() {
