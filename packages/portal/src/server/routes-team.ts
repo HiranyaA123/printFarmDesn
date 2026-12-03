@@ -12,8 +12,10 @@ import {
   isTerminal,
   JOB_STATES,
   pinSchema,
+  orientationChoiceSchema,
   printSettingsSchema,
   settingsProblems,
+  type OrientationChoice,
   SUPPORT_CHOICES,
   teamCodeSchema,
 } from '@print-farm/shared';
@@ -288,6 +290,7 @@ export function registerTeamRoutes(app: FastifyInstance, ctx: Ctx) {
           note: z.string().trim().max(300, 'Keep the note under 300 characters.').default(''),
           previousJobId: z.string().max(64).default(''),
           settings: z.string().max(2000).default(''),
+          orientation: z.string().max(200).default(''),
         })
         .parse(fields);
       if (meta.previousJobId) {
@@ -312,6 +315,20 @@ export function registerTeamRoutes(app: FastifyInstance, ctx: Ctx) {
       const printSettings = printSettingsSchema.parse(chosen);
       const problems = settingsProblems(printSettings, ctx.studentSettings);
       if (problems.length) throw new HttpError(400, problems.join(' '));
+      // Which face goes on the plate (BUILD_SPEC 12.12); empty = the farm chooses.
+      let orientation: OrientationChoice | null = null;
+      if (meta.orientation) {
+        let raw: unknown;
+        try {
+          raw = JSON.parse(meta.orientation);
+        } catch {
+          raw = null;
+        }
+        const parsed = orientationChoiceSchema.nullable().safeParse(raw);
+        if (!parsed.success)
+          throw new HttpError(400, 'The orientation could not be read. Pick the face again.');
+        orientation = parsed.data;
+      }
       const stl = await checkStl(stlTmp);
       if (!stl.ok) throw new HttpError(400, stl.reason);
 
@@ -330,6 +347,7 @@ export function registerTeamRoutes(app: FastifyInstance, ctx: Ctx) {
             studentNote: meta.note,
             previousJobId: meta.previousJobId || null,
             printSettings,
+            orientation,
             files: [
               { kind: 'stl', name: 'model.stl', size: stlSize },
               ...views.map((v, i) => ({

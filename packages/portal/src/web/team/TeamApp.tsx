@@ -23,9 +23,9 @@ import {
   useHashRoute,
   usePoll,
 } from '../common.tsx';
-import type { LoadedModel } from '../stl-preview.tsx';
+import type { LoadedModel, Vec3 } from '../stl-preview.tsx';
 import { describeSettings } from '@print-farm/shared/settings-labels';
-import type { PrintSettings } from '@print-farm/shared/print-settings';
+import type { OrientationChoice, PrintSettings } from '@print-farm/shared/print-settings';
 import { SettingsPicker, type PrintOptions } from './SettingsPicker.tsx';
 
 // three.js is only needed on the upload page, so it loads on demand.
@@ -204,7 +204,8 @@ function TeamHome({ teamId, onLogout }: { teamId: string; onLogout: () => void }
   const logout = () => api('/api/logout', { body: {} }).finally(onLogout);
   const [, page, id] = route.split('/');
   return (
-    <main>
+    // The upload page fills the window: the 3D preview stays put and only the form scrolls.
+    <main className={page === 'new' ? 'wide fit' : undefined}>
       <Header
         context={`Team ${teamId}`}
         right={
@@ -464,7 +465,9 @@ function JobDetail({ id }: { id: string }) {
           </figure>
         ))}
       </div>
-      {job.printSettings && <SettingsSummary settings={job.printSettings} />}
+      {job.printSettings && (
+        <SettingsSummary settings={job.printSettings} orientation={job.orientation} />
+      )}
       {job.check && (
         <div className="grid2">
           <section className="card">
@@ -533,6 +536,13 @@ function NewPrint({ previousJobId }: { previousJobId: string | null }) {
   const [dragging, setDragging] = useState(false);
   const [options, setOptions] = useState<PrintOptions | null>(null);
   const [settings, setSettings] = useState<PrintSettings | null>(null);
+  // Which way up (BUILD_SPEC 12.12): the farm's choice, as modelled, or a face the team picks.
+  const [orient, setOrient] = useState<'auto' | 'modelled' | 'pick'>('auto');
+  const [picked, setPicked] = useState<{ down: Vec3; areaMm2: number } | null>(null);
+  const down: Vec3 | null =
+    orient === 'modelled' ? [0, 0, -1] : orient === 'pick' ? (picked?.down ?? null) : null;
+  const orientation: OrientationChoice | null = down ? { down } : null;
+  const needsPick = orient === 'pick' && !picked;
   useEffect(() => {
     api<PrintOptions>('/api/print-options').then(
       (o) => {
@@ -546,6 +556,7 @@ function NewPrint({ previousJobId }: { previousJobId: string | null }) {
   async function choose(f: File | undefined) {
     setError('');
     setModel(null);
+    setPicked(null);
     if (!f) return;
     if (!/\.stl$/i.test(f.name))
       return setError(
@@ -566,7 +577,7 @@ function NewPrint({ previousJobId }: { previousJobId: string | null }) {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!file || !model) return;
+    if (!file || !model || needsPick) return;
     setError('');
     setProgress(0);
     try {
@@ -576,6 +587,7 @@ function NewPrint({ previousJobId }: { previousJobId: string | null }) {
       form.append('title', title);
       form.append('note', note);
       if (settings) form.append('settings', JSON.stringify(settings));
+      if (orientation) form.append('orientation', JSON.stringify(orientation));
       if (previousJobId) form.append('previousJobId', previousJobId);
       form.append('model', file, file.name);
       views.forEach((v, i) => form.append('views', v, `view-${i}.png`));
@@ -602,7 +614,17 @@ function NewPrint({ previousJobId }: { previousJobId: string | null }) {
         >
           {model ? (
             <Suspense fallback={<p className="loading">Loading 3D preview…</p>}>
-              <StlPreview model={model} />
+              <StlPreview
+                model={model}
+                down={down}
+                picking={needsPick}
+                onPick={(d, areaMm2) => setPicked({ down: d, areaMm2 })}
+              />
+              {needsPick && (
+                <p className="pick-banner" aria-live="polite">
+                  Click the face that should sit on the plate
+                </p>
+              )}
             </Suspense>
           ) : (
             <label className="dropzone-empty">
@@ -667,6 +689,63 @@ function NewPrint({ previousJobId }: { previousJobId: string | null }) {
               rows={3}
             />
           </Field>
+          {model && (
+            <fieldset className="settings orientation">
+              <legend>Which way up</legend>
+              {(
+                [
+                  ['auto', 'Let the farm choose', 'The fastest print with the least support.'],
+                  [
+                    'modelled',
+                    'Keep it as modelled',
+                    'The bottom of your CAD model sits on the plate.',
+                  ],
+                  [
+                    'pick',
+                    'Pick the face that sits on the plate',
+                    'Click a flat face on the 3D model.',
+                  ],
+                ] as const
+              ).map(([value, label, hint]) => (
+                <label key={value} className={`choice${orient === value ? ' on' : ''}`}>
+                  <input
+                    type="radio"
+                    name="orient"
+                    checked={orient === value}
+                    onChange={() => {
+                      setOrient(value);
+                      if (value !== 'pick') setPicked(null);
+                    }}
+                  />
+                  <span>
+                    <strong>{label}</strong>
+                    <small>{hint}</small>
+                  </span>
+                </label>
+              ))}
+              {orient === 'pick' && picked && (
+                <div className="picked">
+                  <span>
+                    Face picked ({Math.round(picked.areaMm2)} mm²). The preview shows it on the
+                    plate.
+                  </span>
+                  <button type="button" className="small-button" onClick={() => setPicked(null)}>
+                    Pick again
+                  </button>
+                </div>
+              )}
+              {orient === 'pick' && picked && picked.areaMm2 < 25 && (
+                <Notice tone="warn">
+                  That face is very small or curved, so the part may not stand on it. The farm adds
+                  supports if they are turned on.
+                </Notice>
+              )}
+              <p className="field-hint">
+                Why choose? A print is weakest between its layers. If your part takes a load, lay it
+                so the force runs along the layers, not across them.
+              </p>
+            </fieldset>
+          )}
           {options && settings && (
             <SettingsPicker options={options} value={settings} onChange={setSettings} />
           )}
@@ -683,8 +762,8 @@ function NewPrint({ previousJobId }: { previousJobId: string | null }) {
               <em>{progress < 1 ? `Uploading… ${Math.round(progress * 100)}%` : 'Saving…'}</em>
             </div>
           ) : (
-            <button className="primary" disabled={!model}>
-              Upload print
+            <button className="primary" disabled={!model || needsPick}>
+              {needsPick ? 'Pick a face first' : 'Upload print'}
             </button>
           )}
         </div>
@@ -693,17 +772,30 @@ function NewPrint({ previousJobId }: { previousJobId: string | null }) {
   );
 }
 
-export function SettingsSummary({ settings }: { settings: PrintSettings }) {
+export function SettingsSummary({
+  settings,
+  orientation,
+}: {
+  settings: PrintSettings;
+  orientation?: OrientationChoice | null;
+}) {
+  const way = !orientation
+    ? 'The farm chooses'
+    : orientation.down[2] < -0.999
+      ? 'As modelled'
+      : 'Your picked face down';
   return (
     <section className="card">
       <h2>Your print settings</h2>
       <dl className="stats">
-        {describeSettings(settings).map(([k, v]) => (
-          <Fragment key={k}>
-            <dt>{k}</dt>
-            <dd>{v}</dd>
-          </Fragment>
-        ))}
+        {[['Which way up', way] as [string, string], ...describeSettings(settings)].map(
+          ([k, v]) => (
+            <Fragment key={k}>
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </Fragment>
+          )
+        )}
       </dl>
     </section>
   );

@@ -47,6 +47,23 @@ export function StateChip({ state, label }: { state: JobState; label?: string })
   );
 }
 
+/** Where the official UNSW logo goes (packages/portal/src/web/public/brand/); RUNBOOK "Branding". */
+const UNSW_LOGO_FILES = ['/brand/unsw-logo.svg', '/brand/unsw-logo.png'];
+
+/** The UNSW logo if its file is there; plain text until it is (BUILD_SPEC 12.13). */
+export function UnswLogo() {
+  const [i, setI] = useState(0);
+  if (i >= UNSW_LOGO_FILES.length) return <span className="unsw-wordmark">UNSW Sydney</span>;
+  return (
+    <img
+      className="unsw-logo"
+      src={UNSW_LOGO_FILES[i]}
+      alt="UNSW Sydney"
+      onError={() => setI((n) => n + 1)}
+    />
+  );
+}
+
 /** The Print Farm mark: stacked print layers on UNSW yellow. */
 export function BrandMark({ size = 32 }: { size?: number }) {
   return (
@@ -180,10 +197,12 @@ export function Header({
   return (
     <header className="topbar">
       <a className="brand" href={home} aria-label="Print Farm home">
+        <UnswLogo />
+        <span className="brand-divider" aria-hidden="true" />
         <BrandMark />
         <span className="brand-text">
           <strong>Print Farm</strong>
-          <span>UNSW · DESN1000</span>
+          <span>DESN1000 · Morphing Wing</span>
         </span>
       </a>
       <div className="topbar-right">

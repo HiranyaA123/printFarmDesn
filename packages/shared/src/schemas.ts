@@ -160,9 +160,38 @@ export const printerRecordSchema = z.object({
     .nullable(),
   plateClearSetAt: isoTime.nullable(),
   paused: z.boolean(),
+  /** Out of service: no new jobs and no offline alerts until a demo turns it back on. */
+  disabled: z.boolean().default(false),
+  /** Added from the demo portal (not farm.yaml), so it can also be removed there. */
+  removable: z.boolean().default(false),
   armEnabled: z.boolean(),
 });
 export type PrinterRecord = z.infer<typeof printerRecordSchema>;
+
+/** A printer a demo adds from the portal (BUILD_SPEC 12.12). The access code is a
+ *  secret: it goes to the farm once and is never shown or logged afterwards. */
+export const newPrinterSchema = z.object({
+  name: z.string().trim().min(1, 'Give the printer a name.').max(40),
+  host: z
+    .string()
+    .trim()
+    .min(1, "Type the printer's IP address.")
+    .max(253)
+    .regex(/^[A-Za-z0-9.-]+$/, 'The address should look like 192.168.1.50.'),
+  serial: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9]{6,32}$/, 'The serial number is letters and digits (Settings → Device).'),
+  accessCode: z
+    .string()
+    .trim()
+    .min(4, 'Type the LAN access code shown on the printer screen.')
+    .max(32),
+  armEnabled: z.boolean().default(false),
+  useAms: z.boolean().default(false),
+  driver: z.enum(['bambu', 'sim']).default('bambu'),
+});
+export type NewPrinter = z.infer<typeof newPrinterSchema>;
 
 /** One placed part on a shared plate, with its tear-away tag (12.4, 12.5). */
 export const platePartSchema = z.object({

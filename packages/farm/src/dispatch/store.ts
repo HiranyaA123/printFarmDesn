@@ -7,6 +7,22 @@ export interface PrinterFlags {
   setBy: string | null; // "demo:<name>" | "arm:<cycleId>" | null
   setAt: string | null;
   paused: boolean;
+  /** Out of service (a demo turned it off): no new jobs, no offline alerts. */
+  disabled: boolean;
+}
+
+/** A printer a demo added from the portal (farm.yaml printers are never stored here). */
+export interface AddedPrinter {
+  id: string;
+  name: string;
+  host: string;
+  serial: string;
+  accessCode: string;
+  armEnabled: boolean;
+  useAms: boolean;
+  driver: 'bambu' | 'sim';
+  addedBy: string;
+  addedAt: string;
 }
 
 export type PlateStatus =
@@ -56,6 +72,13 @@ export class FarmStore {
     const cols = this.db.prepare('PRAGMA table_info(plates)').all() as Array<{ name: string }>;
     if (!cols.some((c) => c.name === 'cycle_id'))
       this.db.exec('ALTER TABLE plates ADD COLUMN cycle_id TEXT');
+    const pcols = this.db.prepare('PRAGMA table_info(printers)').all() as Array<{ name: string }>;
+    if (!pcols.some((c) => c.name === 'disabled'))
+      this.db.exec('ALTER TABLE printers ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0');
+    this.db
+      .exec(`CREATE TABLE IF NOT EXISTS added_printers (id TEXT PRIMARY KEY, name TEXT NOT NULL,
+      host TEXT NOT NULL, serial TEXT NOT NULL, access_code TEXT NOT NULL, arm_enabled INTEGER NOT NULL,
+      use_ams INTEGER NOT NULL, driver TEXT NOT NULL, added_by TEXT NOT NULL, added_at TEXT NOT NULL)`);
   }
 
   flags(printerId: string): PrinterFlags {
@@ -65,13 +88,76 @@ export class FarmStore {
       set_by: string | null;
       set_at: string | null;
       paused: number;
+      disabled: number;
     };
     return {
       plateClear: r.plate_clear === 1,
       setBy: r.set_by,
       setAt: r.set_at,
       paused: r.paused === 1,
+      disabled: r.disabled === 1,
     };
+  }
+
+  setDisabled(printerId: string, disabled: boolean) {
+    this.flags(printerId);
+    this.db
+      .prepare('UPDATE printers SET disabled = ? WHERE id = ?')
+      .run(disabled ? 1 : 0, printerId);
+  }
+
+  addedPrinters(): AddedPrinter[] {
+    return (
+      this.db.prepare('SELECT * FROM added_printers ORDER BY added_at').all() as Array<{
+        id: string;
+        name: string;
+        host: string;
+        serial: string;
+        access_code: string;
+        arm_enabled: number;
+        use_ams: number;
+        driver: 'bambu' | 'sim';
+        added_by: string;
+        added_at: string;
+      }>
+    ).map((r) => ({
+      id: r.id,
+      name: r.name,
+      host: r.host,
+      serial: r.serial,
+      accessCode: r.access_code,
+      armEnabled: r.arm_enabled === 1,
+      useAms: r.use_ams === 1,
+      driver: r.driver,
+      addedBy: r.added_by,
+      addedAt: r.added_at,
+    }));
+  }
+
+  addPrinter(p: AddedPrinter) {
+    this.db
+      .prepare(
+        'INSERT INTO added_printers (id, name, host, serial, access_code, arm_enabled, use_ams, driver, added_by, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(
+        p.id,
+        p.name,
+        p.host,
+        p.serial,
+        p.accessCode,
+        p.armEnabled ? 1 : 0,
+        p.useAms ? 1 : 0,
+        p.driver,
+        p.addedBy,
+        p.addedAt
+      );
+    // A new printer starts NOT clear (safety invariant 3): a demo confirms the plate first.
+    this.setPlateClear(p.id, false, null, new Date(p.addedAt));
+  }
+
+  removePrinter(id: string) {
+    this.db.prepare('DELETE FROM added_printers WHERE id = ?').run(id);
+    this.db.prepare('DELETE FROM printers WHERE id = ?').run(id);
   }
 
   /** Safety invariant 3: true only with a demo or arm provenance. */

@@ -24,7 +24,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { parse } from 'yaml';
-import { backup } from './backup.ts';
+import { backupAll } from './backup.ts';
 
 export interface ServiceDef {
   name: string;
@@ -264,6 +264,7 @@ if (process.argv[1]?.endsWith('supervisor.ts')) {
       'fake-arm': { type: 'string' },
       'backup-at': { type: 'string', default: '02:00' },
       'no-backup': { type: 'boolean', default: false },
+      'backup-mirror': { type: 'string' },
     },
   });
   const root = process.cwd();
@@ -309,6 +310,17 @@ if (process.argv[1]?.endsWith('supervisor.ts')) {
   } catch {
     // default
   }
+  // farm.yaml "backup:" (BUILD_SPEC 12.13); --backup-mirror overrides the mirror.
+  const backupConfig = { keep: 14, mirror: null as string | null };
+  try {
+    const b = parse(readFileSync(path.join(root, 'config', 'farm.yaml'), 'utf8'))?.backup;
+    if (typeof b?.keep === 'number' && b.keep >= 1) backupConfig.keep = Math.floor(b.keep);
+    if (typeof b?.mirror === 'string' && b.mirror.trim()) backupConfig.mirror = b.mirror.trim();
+  } catch {
+    // defaults
+  }
+  if (values['backup-mirror']) backupConfig.mirror = values['backup-mirror'];
+  if (backupConfig.mirror) backupConfig.mirror = path.resolve(root, backupConfig.mirror);
   await sup.startAll(async (s) => {
     // The farm talks to the website, and the arm connects to the farm: start each
     // once the one before it is answering.
@@ -325,11 +337,17 @@ if (process.argv[1]?.endsWith('supervisor.ts')) {
   });
   if (!values['no-backup'])
     sup.schedule(values['backup-at']!, 'nightly backup', async () => {
-      const r = await backup(path.join(root, 'data'), path.join(root, 'backups'), 14);
-      return `${r.dir}: ${r.files} files, ${(r.bytes / 1048576).toFixed(1)} MB${r.removed.length ? `; removed ${r.removed.join(', ')}` : ''}`;
+      const r = await backupAll(
+        path.join(root, 'data'),
+        path.join(root, 'backups'),
+        backupConfig.keep,
+        backupConfig.mirror
+      );
+      if (!r.ok) throw new Error(r.message);
+      return r.message;
     });
   sup.log(
-    `running: ${defs.map((d) => d.name).join(', ')}${values['no-backup'] ? '' : `; backup daily at ${values['backup-at']}`}. Ctrl+C stops everything.`
+    `running: ${defs.map((d) => d.name).join(', ')}${values['no-backup'] ? '' : `; backup daily at ${values['backup-at']}${backupConfig.mirror ? ` (copy to ${backupConfig.mirror})` : ' (no second copy: set backup.mirror in farm.yaml)'}`}. Ctrl+C stops everything.`
   );
   let stopping = false;
   const shutdown = async () => {

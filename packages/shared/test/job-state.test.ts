@@ -38,6 +38,11 @@ const EXPECTED: Array<[JobState, JobEvent, JobState]> = [
   ['needs_demo', 'plate_cleared', 'ready'],
   ['ready', 'collected', 'collected'],
   ['failed', 'requeue', 'queued'],
+  // A demo changed the print settings: check again (BUILD_SPEC 12.12).
+  ['awaiting_approval', 'recheck', 'uploaded'],
+  ['queued', 'recheck', 'uploaded'],
+  ['needs_changes', 'recheck', 'uploaded'],
+  ['failed', 'recheck', 'uploaded'],
 ];
 
 describe('job state machine', () => {
@@ -73,7 +78,10 @@ describe('job state machine', () => {
       ['cancelled', 'collected', 'failed', 'needs_changes', 'rejected'].sort()
     );
     for (const s of TERMINAL_STATES)
-      expect(allowedEvents(s)).toEqual(s === 'failed' ? ['requeue'] : []);
+      // Only a demo can reopen a finished job.
+      expect(allowedEvents(s)).toEqual(
+        s === 'failed' ? ['requeue', 'recheck'] : s === 'needs_changes' ? ['recheck'] : []
+      );
     expect(isTerminal('ready')).toBe(false);
   });
 

@@ -351,6 +351,7 @@ describe('farm API', () => {
         studentNote: '',
         files: ['model.stl', 'view-0.png'],
         printSettings: RULES.studentSettings.defaults,
+        orientation: null,
       },
     ]);
     const file = await get(`/api/farm/jobs/${id}/files/model.stl`, FARM);

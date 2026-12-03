@@ -5,13 +5,21 @@ import path from 'node:path';
 import {
   checkReportSchema,
   orcaOverrides,
+  PICKED_CANDIDATE,
   type CheckReport,
+  type OrientationChoice,
   type Logger,
   type PrintSettings,
   type RulesConfig,
 } from '@print-farm/shared';
 import { analyzeMesh, parseStl, StlError, type MeshReport } from '../mesh/mesh.ts';
-import { eulerDegrees, orientationCandidates, writeRotatedStl } from '../orient/orient.ts';
+import {
+  eulerDegrees,
+  orientationCandidates,
+  pickedRotation,
+  writeRotatedStl,
+  type Candidate,
+} from '../orient/orient.ts';
 import { materialSummary, readGcode3mf, unappliedSettings } from '../slicer/gcode3mf.ts';
 import { readPlacedMesh } from '../slicer/mesh3mf.ts';
 import { normalize } from '../plates/build.ts';
@@ -29,6 +37,8 @@ export interface CheckOptions {
   log: Logger;
   /** The team's choices (BUILD_SPEC 12.8); the lab defaults when absent. */
   printSettings?: PrintSettings | undefined;
+  /** The face the team wants on the plate (BUILD_SPEC 12.12); absent = the farm chooses. */
+  orientation?: OrientationChoice | null | undefined;
 }
 
 export interface CheckOutput {
@@ -77,10 +87,24 @@ export async function checkModel(stlPath: string, opts: CheckOptions): Promise<C
   const files = new Map<string, string>();
   const thumbs = new Map<string, Uint8Array | null>();
   let autoOriented: Uint8Array | null = null;
-  for (const c of orientationCandidates(mesh, {
-    max: opts.orientationCandidates,
-    minFaceAreaMm2: opts.minFaceAreaMm2,
-  })) {
+  // The team's own orientation comes first; the farm's usual candidates are still
+  // sliced so a demo can compare them (and choose another if the team's is a bad idea).
+  const list: Candidate[] = [
+    ...(opts.orientation
+      ? [
+          {
+            id: PICKED_CANDIDATE,
+            label: "Team's choice (picked face down)",
+            rotation: pickedRotation(opts.orientation.down),
+          },
+        ]
+      : []),
+    ...orientationCandidates(mesh, {
+      max: opts.orientationCandidates,
+      minFaceAreaMm2: opts.minFaceAreaMm2,
+    }),
+  ];
+  for (const c of list) {
     const input = c.rotation === 'auto' ? stlPath : path.join(opts.workDir, `${c.id}.stl`);
     if (c.rotation !== 'auto') await writeFile(input, writeRotatedStl(mesh, c.rotation));
     const result = await opts.slicer.slice(input, {
@@ -154,7 +178,10 @@ export async function checkModel(stlPath: string, opts: CheckOptions): Promise<C
     }
   }
 
-  const chosen = chooseCandidate(candidates, opts.rules);
+  // A team that picked its orientation gets it, or is told why it can't be printed
+  // that way; the farm never quietly swaps in a different one.
+  const picked = opts.orientation ? candidates.find((c) => c.id === PICKED_CANDIDATE) : undefined;
+  const chosen = picked ? (picked.ok ? picked : null) : chooseCandidate(candidates, opts.rules);
   // OrcaSlicer 2.5.2 says "No object is fully inside the print volume" when nothing fits.
   const tooBig =
     candidates.length > 0 &&
@@ -165,21 +192,28 @@ export async function checkModel(stlPath: string, opts: CheckOptions): Promise<C
     ? [...meshResults, ...candidateRules(chosen, opts.rules)]
     : [
         ...meshResults,
-        tooBig
+        picked && !picked.ok
           ? {
               id: 'plate_fit' as const,
               pass: false,
-              value: Math.max(...meshReport.bboxMm),
-              limit: Math.max(plateW, plateD),
-              message: `Your part is ${size} mm and doesn't fit on the ${plateW} × ${plateD} mm plate in any orientation.`,
-              fix: 'Make the part smaller, or split it into pieces that you glue together after printing.',
+              message: `The slicer couldn't prepare your part with the face you picked on the plate: ${picked.error ?? 'slicing failed'}`,
+              fix: 'Pick a different flat face for the plate, or choose "Let the farm choose".',
             }
-          : {
-              id: 'plate_fit' as const,
-              pass: false,
-              message: "The slicer couldn't prepare this model in any orientation.",
-              fix: 'Check the model is a single solid that fits on a 256 mm plate, then export it again. A demo can look at the slicer logs.',
-            },
+          : tooBig
+            ? {
+                id: 'plate_fit' as const,
+                pass: false,
+                value: Math.max(...meshReport.bboxMm),
+                limit: Math.max(plateW, plateD),
+                message: `Your part is ${size} mm and doesn't fit on the ${plateW} × ${plateD} mm plate in any orientation.`,
+                fix: 'Make the part smaller, or split it into pieces that you glue together after printing.',
+              }
+            : {
+                id: 'plate_fit' as const,
+                pass: false,
+                message: "The slicer couldn't prepare this model in any orientation.",
+                fix: 'Check the model is a single solid that fits on a 256 mm plate, then export it again. A demo can look at the slicer logs.',
+              },
       ];
   const report = checkReportSchema.parse({
     mesh: meshReport,

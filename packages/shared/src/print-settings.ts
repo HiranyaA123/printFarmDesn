@@ -27,6 +27,22 @@ export const printSettingsSchema = z.object({
 });
 export type PrintSettings = z.infer<typeof printSettingsSchema>;
 
+/**
+ * Which way up the team wants the part (BUILD_SPEC 12.12). Absent or null means the
+ * farm chooses. `down` is the outward normal of the face that should sit on the
+ * plate, in the STL's own coordinates (z up), as picked on the 3D preview.
+ */
+export const orientationChoiceSchema = z.object({
+  down: z
+    .tuple([z.number(), z.number(), z.number()])
+    .refine((v) => v.every(Number.isFinite) && Math.abs(Math.hypot(...v) - 1) < 0.01, {
+      message: 'must be a unit vector',
+    }),
+});
+export type OrientationChoice = z.infer<typeof orientationChoiceSchema>;
+/** The candidate id used for the team's own orientation. */
+export const PICKED_CANDIDATE = 'picked';
+
 const range = z
   .object({ min: z.number().int().min(0), max: z.number().int() })
   .refine((r) => r.min <= r.max, 'min must be at most max');

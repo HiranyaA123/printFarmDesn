@@ -11,6 +11,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
+  newPrinterSchema,
   orcaOverrides,
   type Logger,
   type PrintSettings,
@@ -25,7 +26,7 @@ import { buildPlateStl, orientedMesh } from '../plates/build.ts';
 import type { Slicer } from '../slicer/runner.ts';
 import { readGcode3mf, unappliedSettings } from '../slicer/gcode3mf.ts';
 import { boundingBox } from '../mesh/mesh.ts';
-import type { FarmStore, PlateRow } from './store.ts';
+import type { AddedPrinter, FarmStore, PlateRow } from './store.ts';
 import type { CycleCoordinator } from '../cycle/coordinator.ts';
 
 export interface PrinterInfo {
@@ -33,6 +34,8 @@ export interface PrinterInfo {
   name: string;
   armEnabled: boolean;
   useAms: boolean;
+  /** Added from the demo portal, so a demo may remove it again. */
+  removable?: boolean;
 }
 
 export interface DispatcherDeps {
@@ -51,9 +54,26 @@ export interface DispatcherDeps {
   maxJobsPerPlate?: number;
   /** The arm (M6); absent = every plate is cleared by a demo. */
   coordinator?: CycleCoordinator | null;
+  /** Creates the driver for a printer a demo adds from the portal; absent = adding is refused. */
+  makeDriver?: (p: AddedPrinter) => PrinterDriver;
 }
 
 type Queued = Work['queued'][number];
+
+/** A queued job whose plate would not slice (BUILD_SPEC 12.13). */
+interface Held {
+  number: number;
+  /** Plates with only this job on them that failed. */
+  failures: number;
+  /** Not before this time (ms). */
+  until: number;
+  error: string;
+}
+/** After this many failures on its own plate, demos are told (the job stays queued). */
+export const HELD_ALERT_AFTER = 3;
+/** Wait before retrying a job that failed on its own plate: 1, 2, 4 … capped at 30 minutes. */
+export const heldDelayMs = (failures: number) =>
+  Math.min(60_000 * 2 ** Math.max(0, failures - 1), 30 * 60_000);
 const settingsKey = (s: PrintSettings | null | undefined, fallback: PrintSettings) => {
   const v = s ?? fallback;
   return JSON.stringify(
@@ -67,8 +87,13 @@ export class Dispatcher {
   readonly d: DispatcherDeps;
   /** Job numbers waiting to print, for the TV (numbers only, never names). */
   lastQueued: number[] = [];
+  /** Jobs held back because their plate would not slice, so they can't block the queue. */
+  readonly held = new Map<string, Held>();
+  /** Plate size limit per settings group after a shared plate failed; halves each time. */
+  readonly #groupLimit = new Map<string, number>();
   constructor(deps: DispatcherDeps) {
-    this.d = deps;
+    // Our own list: demos add and remove printers at run time.
+    this.d = { ...deps, printers: [...deps.printers] };
   }
   #now() {
     return this.d.now ? this.d.now() : new Date();
@@ -114,10 +139,40 @@ export class Dispatcher {
       portal
         .ack(cmd.id, ok, message)
         .catch((e: Error) => log.warn({ err: e.message }, 'ack failed'));
+    if (cmd.type === 'add_printer') {
+      if (printer) return ack(false, `A printer called ${cmd.printerId} already exists.`);
+      const r = await this.#addPrinter(cmd.printerId, cmd.payload, cmd.by);
+      return ack(r.ok, r.message);
+    }
     if (!printer) return ack(false, 'Unknown printer.');
     const state = this.#driver(printer.id).state();
     if (cmd.type === 'pause' || cmd.type === 'resume') {
       store.setPaused(printer.id, cmd.type === 'pause');
+      return ack(true);
+    }
+    if (cmd.type === 'disable' || cmd.type === 'enable') {
+      store.setDisabled(printer.id, cmd.type === 'disable');
+      log.info({ printerId: printer.id, by: cmd.by }, `printer ${cmd.type}d`);
+      return ack(
+        true,
+        cmd.type === 'disable' && store.activePlate(printer.id)
+          ? 'Out of service. The plate already on it is still followed until it is cleared.'
+          : undefined
+      );
+    }
+    if (cmd.type === 'remove_printer') {
+      if (!printer.removable)
+        return ack(false, 'This printer is set in farm.yaml. Turn it off here, or edit farm.yaml.');
+      if (store.activePlate(printer.id))
+        return ack(false, 'This printer still has a plate on record. Clear it first.');
+      if (BUSY_STATES.has(state.gcodeState ?? '')) return ack(false, 'The printer is busy.');
+      await this.#driver(printer.id)
+        .disconnect()
+        .catch(() => undefined);
+      this.d.drivers.delete(printer.id);
+      this.d.printers.splice(this.d.printers.indexOf(printer), 1);
+      store.removePrinter(printer.id);
+      log.info({ printerId: printer.id, by: cmd.by }, 'printer removed');
       return ack(true);
     }
     if (cmd.type === 'confirm_clear') {
@@ -170,6 +225,45 @@ export class Dispatcher {
     log.info({ printerId: printer.id, by: cmd.by }, 'plate cleared');
     this.d.coordinator?.observe(printer, 'empty', state); // advisory: does the camera agree?
     return ack(true);
+  }
+
+  async #addPrinter(
+    id: string,
+    payload: unknown,
+    by: string
+  ): Promise<{ ok: boolean; message?: string }> {
+    if (!this.d.makeDriver) return { ok: false, message: 'This farm cannot add printers.' };
+    if (!/^[a-z0-9-]{1,40}$/.test(id)) return { ok: false, message: 'Bad printer id.' };
+    const parsed = newPrinterSchema.safeParse(payload);
+    if (!parsed.success)
+      return { ok: false, message: parsed.error.issues[0]?.message ?? 'Bad printer details.' };
+    const added: AddedPrinter = {
+      id,
+      ...parsed.data,
+      addedBy: by,
+      addedAt: this.#now().toISOString(),
+    };
+    const driver = this.d.makeDriver(added);
+    this.d.store.addPrinter(added); // starts NOT clear (invariant 3)
+    this.d.drivers.set(id, driver);
+    this.d.printers.push({
+      id,
+      name: added.name,
+      armEnabled: added.armEnabled,
+      useAms: added.useAms,
+      removable: true,
+    });
+    // Never log the access code.
+    this.d.log.info({ printerId: id, by, driver: added.driver }, 'printer added');
+    driver
+      .connect()
+      .catch((e: Error) =>
+        this.d.log.warn({ printerId: id, err: e.message }, 'new printer did not connect yet')
+      );
+    return {
+      ok: true,
+      message: 'Added. It shows "Plate not clear" until a demo checks the plate.',
+    };
   }
 
   // ---------- follow printing plates ----------
@@ -249,23 +343,71 @@ export class Dispatcher {
       READY_STATES.has(s.gcodeState ?? '') &&
       f.plateClear &&
       !f.paused &&
+      !f.disabled &&
       !this.d.store.activePlate(p.id)
     );
   }
 
+  /**
+   * A plate that won't slice must not stop everything behind it (BUILD_SPEC 12.13).
+   * A failed shared plate halves the next plate for that settings group, so a bad part
+   * is found in a few slices while the others keep sharing plates. A job whose plate
+   * fails with only that job on it is held back, longer each time; after
+   * HELD_ALERT_AFTER failures demos are alerted. Jobs are never failed or changed here:
+   * a slicer outage must not fail the whole queue.
+   */
+  #plateFailed(key: string, jobs: Queued[], error: string) {
+    if (jobs.length > 1) {
+      const limit = Math.max(1, Math.floor(jobs.length / 2));
+      this.#groupLimit.set(key, limit);
+      this.d.log.warn(
+        { jobs: jobs.length, nextLimit: limit },
+        'shared plate failed; trying a smaller plate'
+      );
+      return;
+    }
+    const j = jobs[0];
+    if (!j) return;
+    this.#groupLimit.delete(key); // found it: the others go back to full plates
+    const now = this.#now().getTime();
+    const h = this.held.get(j.id) ?? { number: j.number, failures: 0, until: 0, error };
+    h.failures += 1;
+    h.until = now + heldDelayMs(h.failures);
+    h.error = error.slice(0, 300);
+    this.held.set(j.id, h);
+    this.d.log.warn(
+      { jobId: j.id, failures: h.failures, retryInMs: h.until - now },
+      'job held back: its plate would not slice'
+    );
+  }
+
+  /** Jobs demos should look at: their plate failed to slice HELD_ALERT_AFTER times. */
+  heldProblems() {
+    return [...this.held.values()]
+      .filter((h) => h.failures >= HELD_ALERT_AFTER)
+      .map((h) => ({ number: h.number, failures: h.failures, error: h.error }));
+  }
+
   async #dispatch(queued: Queued[]) {
+    // Forget jobs that left the queue (cancelled, re-checked, printed).
+    const ids = new Set(queued.map((j) => j.id));
+    for (const id of this.held.keys()) if (!ids.has(id)) this.held.delete(id);
     const printer = this.d.printers.find((p) => this.#free(p));
     if (!printer) return;
     const taken = this.d.store.activeJobIds();
-    const pending = queued.filter((j) => !taken.has(j.id) && j.chosenCandidateId);
+    const now = this.#now().getTime();
+    const pending = queued.filter(
+      (j) => !taken.has(j.id) && j.chosenCandidateId && (this.held.get(j.id)?.until ?? 0) <= now
+    );
     if (!pending.length) return;
     const defaults = this.d.rules.studentSettings.defaults;
+    const lead = pending[0]!;
     // A plate is one slice with one set of settings: group jobs with identical choices.
-    const key = settingsKey(pending[0]!.printSettings, defaults);
+    const key = settingsKey(lead.printSettings, defaults);
     const group = pending
       .filter((j) => settingsKey(j.printSettings, defaults) === key)
-      .slice(0, this.d.maxJobsPerPlate ?? 40);
-    const settings = pending[0]!.printSettings ?? defaults;
+      .slice(0, Math.min(this.d.maxJobsPerPlate ?? 40, this.#groupLimit.get(key) ?? Infinity));
+    const settings = lead.printSettings ?? defaults;
 
     const meshes = new Map<string, Mesh>();
     const parts: PlatePart[] = [];
@@ -276,7 +418,13 @@ export class Dispatcher {
           job.chosenCandidateId === 'auto' && job.files.includes('oriented-auto.stl')
             ? parseStl(await this.d.portal.download(job.id, 'oriented-auto.stl'))
             : null;
-        const mesh = orientedMesh(original, job.chosenCandidateId!, this.d.orient, auto);
+        const mesh = orientedMesh(
+          original,
+          job.chosenCandidateId!,
+          this.d.orient,
+          auto,
+          job.orientation ?? null
+        );
         const size = boundingBox(mesh.positions).size;
         meshes.set(job.id, mesh);
         parts.push({
@@ -290,10 +438,19 @@ export class Dispatcher {
           { jobId: job.id, err: (error as Error).message },
           'could not prepare part for a plate'
         );
+        this.#plateFailed(
+          key,
+          [job],
+          `its model could not be prepared (${(error as Error).message})`
+        );
       }
     }
     let layout = planPlate(parts, this.d.rules);
-    if (!layout.placements.length) return;
+    if (!layout.placements.length) {
+      const left = group.filter((j) => meshes.has(j.id));
+      if (left.length) this.#plateFailed(key, left, 'it did not fit on a plate');
+      return;
+    }
     const plateId = `plate-${this.#now()
       .toISOString()
       .replace(/[-:.TZ]/g, '')
@@ -329,6 +486,9 @@ export class Dispatcher {
         { printerId: printer.id, err: (error as Error).message },
         'could not slice plate'
       );
+      const onPlate = new Set(layout.placements.map((p) => p.jobId));
+      const jobs = group.filter((j) => onPlate.has(j.id));
+      this.#plateFailed(key, jobs, (error as Error).message);
       return;
     }
 
@@ -342,6 +502,8 @@ export class Dispatcher {
           this.d.log.warn({ jobId: p.jobId, err: e.message }, 'job could not be claimed')
         );
     if (!claimed.length) return;
+    for (const id of claimed) this.held.delete(id);
+    this.#groupLimit.delete(key);
     if (claimed.length !== layout.placements.length) {
       layout = {
         ...layout,
@@ -422,6 +584,8 @@ export class Dispatcher {
         plateClearSetBy: f.setBy,
         plateClearSetAt: f.setAt,
         paused: f.paused,
+        disabled: f.disabled,
+        removable: p.removable ?? false,
         armEnabled: p.armEnabled,
       };
     });
@@ -429,7 +593,11 @@ export class Dispatcher {
 
   async #report() {
     await this.d.portal
-      .status({ printers: this.snapshot(), arm: this.d.coordinator?.status() ?? null })
+      .status({
+        printers: this.snapshot(),
+        arm: this.d.coordinator?.status() ?? null,
+        heldJobs: this.heldProblems(),
+      })
       .catch((e: Error) => this.d.log.warn({ err: e.message }, 'status post failed'));
   }
 }

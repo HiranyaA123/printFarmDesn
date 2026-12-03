@@ -30,30 +30,6 @@
   --link: #000000;
   color-scheme: light;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #000000;
-    --surface: #111111;
-    --surface-2: #1a1a1a;
-    --surface-3: #262626;
-    --text: #ffffff;
-    --muted: #b3b3b3;
-    --faint: #7a7a7a;
-    --line: #2a2a2a;
-    --line-strong: #ffffff;
-    --info: #8fb0ff;
-    --good: #5ee08a;
-    --warn: #ffb547;
-    --bad: #ff7a7a;
-    --info-soft: #121a2e;
-    --good-soft: #0f2116;
-    --warn-soft: #2a1d0a;
-    --bad-soft: #2c1111;
-    --focus: #ffe600;
-    --link: #ffe600;
-    color-scheme: dark;
-  }
-}
 
 * {
   box-sizing: border-box;
@@ -163,7 +139,7 @@ img {
   padding-right: max(24px, calc(50vw - 50%));
 }
 
-/* ---------- black header ---------- */
+/* ---------- white header: UNSW logo, Print Farm, DESN1000 Morphing Wing ---------- */
 .topbar {
   position: sticky;
   top: 0;
@@ -173,11 +149,12 @@ img {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  padding-top: 14px;
-  padding-bottom: 14px;
-  background: var(--black);
-  color: #ffffff;
-  border-bottom: 1px solid #222;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  background: #ffffff;
+  color: #000000;
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 -4px 0 var(--accent);
 }
 .brand {
   display: flex;
@@ -190,6 +167,24 @@ img {
   flex: none;
   display: block;
 }
+.unsw-logo {
+  display: block;
+  height: 44px;
+  width: auto;
+}
+.unsw-wordmark {
+  font-size: 1rem;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  white-space: nowrap;
+}
+.brand-divider {
+  align-self: stretch;
+  width: 1px;
+  margin: 2px 2px;
+  background: var(--line);
+}
 .brand-text {
   display: grid;
   line-height: 1.05;
@@ -201,11 +196,12 @@ img {
   text-transform: uppercase;
 }
 .brand-text span {
+  margin-top: 3px;
   font-size: 0.7rem;
   font-weight: 700;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--accent);
+  color: var(--muted);
 }
 .topbar-right {
   display: flex;
@@ -216,24 +212,25 @@ img {
 .context {
   margin-right: 8px;
   padding: 4px 10px;
-  border: 1px solid #444;
+  border: 1px solid var(--line);
   border-radius: var(--radius-sm);
+  background: var(--surface-2);
   font-size: 0.78rem;
   font-weight: 800;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: #ffffff;
+  color: #000000;
 }
 .topbar .ghost {
-  color: #cfcfcf;
+  color: var(--muted);
 }
 .topbar .ghost:hover,
 .topbar .ghost.current {
-  color: #ffffff;
-  background: #1c1c1c;
+  color: #000000;
+  background: var(--surface-2);
 }
 .topbar :focus-visible {
-  outline-color: var(--accent);
+  outline-color: #000000;
 }
 
 /* ---------- yellow hero band ---------- */
@@ -322,13 +319,7 @@ button.primary:disabled:hover {
   border-color: var(--black);
   color: var(--accent);
 }
-@media (prefers-color-scheme: dark) {
-  .primary:hover {
-    background: #ffffff;
-    border-color: #ffffff;
-    color: #000000;
-  }
-}
+
 .inverse {
   background: var(--black);
   border-color: var(--black);
@@ -455,11 +446,7 @@ button.link:hover {
   border-top: 6px solid var(--black);
   padding: 28px;
 }
-@media (prefers-color-scheme: dark) {
-  .card.login {
-    border-top-color: var(--accent);
-  }
-}
+
 .card.login h2 {
   margin-bottom: 18px;
   font-size: 1.3rem;
@@ -531,12 +518,7 @@ button.link:hover {
   background: var(--black);
   color: var(--accent);
 }
-@media (prefers-color-scheme: dark) {
-  .chip-warn {
-    background: var(--warn-soft);
-    color: var(--warn);
-  }
-}
+
 .chip-bad {
   background: var(--bad);
   color: #ffffff;
@@ -552,12 +534,7 @@ button.link:hover {
   font-weight: 900;
   letter-spacing: 0.04em;
 }
-@media (prefers-color-scheme: dark) {
-  .team-code {
-    background: var(--accent);
-    color: #000;
-  }
-}
+
 .team-code.big {
   font-size: 1.6rem;
   min-width: 68px;
@@ -844,6 +821,61 @@ button.link:hover {
 @media (max-width: 760px) {
   .upload {
     grid-template-columns: 1fr;
+  }
+}
+/* On a computer the upload page fills the window: the page itself doesn't scroll,
+   the 3D preview stays in view and only the form column scrolls.
+   Phones and short windows keep the normal scrolling page. */
+@media (min-width: 761px) and (min-height: 560px) {
+  main.fit {
+    height: 100vh;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 24px;
+    overflow: hidden;
+  }
+  main.fit > section {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  main.fit .hero {
+    flex: none;
+    padding-top: 22px;
+    padding-bottom: 20px;
+    margin-bottom: 20px;
+  }
+  main.fit .hero h1 {
+    font-size: clamp(1.8rem, 3.4vw, 2.4rem);
+  }
+  main.fit .hero-lead {
+    margin-top: 6px;
+  }
+  main.fit .upload {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+  }
+  main.fit .dropzone {
+    aspect-ratio: auto;
+    height: 100%;
+  }
+  main.fit .upload > .stack {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    align-content: start;
+    padding: 2px 12px 0 2px; /* room for focus rings and the scrollbar */
+  }
+  /* The upload button stays visible at the bottom of the form. */
+  main.fit .upload > .stack > button.primary,
+  main.fit .upload > .stack > .progress {
+    position: sticky;
+    bottom: 0;
+    box-shadow: 0 -18px 18px var(--bg);
   }
 }
 .dropzone {
@@ -1174,9 +1206,17 @@ td {
   .card {
     padding: 18px;
   }
-  .brand-text span,
-  .context {
+  .context,
+  .brand-divider,
+  .brand .brand-mark {
     display: none;
+  }
+  .unsw-logo {
+    height: 34px;
+  }
+  .brand-text span {
+    font-size: 0.62rem;
+    letter-spacing: 0.08em;
   }
 }
 
@@ -1191,4 +1231,385 @@ button.primary:disabled:hover {
   text-transform: none;
   letter-spacing: -0.02em;
   font-size: 1.4rem;
+}
+
+/* ---------- approvals: one collapsed row per print (BUILD_SPEC 12.12) ---------- */
+.approvals {
+  display: grid;
+  gap: 10px;
+}
+.approvals > p {
+  margin: 0 0 4px;
+}
+.card.approval {
+  padding: 0;
+  overflow: hidden;
+  border-left: 6px solid var(--line-strong);
+}
+.card.approval:has(.approval-flags .chip-warn) {
+  border-left-color: var(--accent);
+}
+.approval-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px 10px 10px;
+}
+.approval-toggle {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 56px auto minmax(0, 1fr) auto 20px;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  font-weight: inherit;
+  text-transform: none;
+  letter-spacing: normal;
+  min-height: 0;
+  cursor: pointer;
+}
+.approval-toggle:hover {
+  background: none;
+  color: inherit;
+}
+.approval-toggle:hover strong {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+}
+.approval-thumb {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  object-fit: cover;
+  display: block;
+}
+.approval-title {
+  display: grid;
+  min-width: 0;
+}
+.approval-title strong {
+  font-size: 1.05rem;
+  font-weight: 800;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.approval-title .small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.approval-flags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 320px;
+}
+.chev {
+  width: 10px;
+  height: 10px;
+  border-right: 3px solid currentColor;
+  border-bottom: 3px solid currentColor;
+  transform: rotate(45deg);
+  margin-top: -6px;
+  transition: transform 0.15s;
+}
+.approval.open .chev {
+  transform: rotate(-135deg);
+  margin-top: 6px;
+}
+.approval-quick {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+.approval-body {
+  border-top: 1px solid var(--line);
+  padding: 18px 20px 20px;
+  display: grid;
+  gap: 14px;
+}
+.approval-body > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+.approval > .notice {
+  margin: 0 14px 12px;
+}
+h3.sub {
+  margin: 6px 0 0;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.fix {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 2px solid var(--line);
+  border-radius: var(--radius);
+}
+.fix h3.sub {
+  margin: 0;
+}
+.fix .settings-line {
+  margin: 0;
+}
+.fix .actions {
+  flex-wrap: wrap;
+}
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+@media (max-width: 760px) {
+  .approval-row {
+    flex-wrap: wrap;
+  }
+  .approval-toggle {
+    grid-template-columns: 48px minmax(0, 1fr) 20px;
+  }
+  .approval-toggle .team-code {
+    display: none;
+  }
+  .approval-flags {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    max-width: none;
+  }
+  .approval-quick {
+    width: 100%;
+  }
+  .approval-quick button {
+    flex: 1;
+  }
+}
+
+/* ---------- printers: add, turn off, remove ---------- */
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.section-head .section-title {
+  margin: 0;
+}
+.printer.disabled {
+  opacity: 0.55;
+  border-top-color: var(--line);
+}
+.printer.disabled:hover {
+  opacity: 0.85;
+}
+.printer.adding {
+  border: 2px dashed var(--line-strong);
+}
+.printer-admin {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.add-printer {
+  display: grid;
+  gap: 14px;
+  border-top: 6px solid var(--accent);
+}
+.add-printer h2 {
+  margin: 0;
+}
+.add-printer .section-head {
+  margin: 0;
+}
+/* Step-by-step guide (BUILD_SPEC 12.13) */
+.stepper {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: none;
+}
+.stepper button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+.stepper button:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+.stepper .num {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--surface-3);
+  color: #000;
+  font-weight: 900;
+}
+.stepper .current button {
+  border-color: #000;
+  color: #000;
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+.stepper .current .num {
+  background: var(--accent);
+}
+.stepper .done .num {
+  background: #000;
+  color: var(--accent);
+}
+.step-body {
+  display: grid;
+  gap: 12px;
+}
+.step-body p {
+  margin: 0;
+}
+.step-body h3 {
+  margin: 6px 0 0;
+  font-size: 1rem;
+}
+.step-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.step-list li {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.check .field-hint {
+  display: block;
+  margin-top: 2px;
+  font-weight: 400;
+}
+.step-problems {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--warn);
+  font-size: 0.88rem;
+}
+.add-summary {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 18px;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.add-summary dt {
+  color: var(--muted);
+  font-weight: 700;
+}
+.add-summary dd {
+  margin: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.next-list {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+}
+@media (max-width: 640px) {
+  .stepper {
+    grid-template-columns: repeat(4, auto);
+  }
+  .stepper .label {
+    display: none;
+  }
+  .stepper .current .label {
+    display: inline;
+  }
+}
+
+/* ---------- upload: which way up ---------- */
+.orientation .choice {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 2px solid var(--line);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.orientation .choice.on {
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+}
+.orientation .choice input {
+  width: 18px;
+  min-height: 18px;
+  margin-top: 3px;
+  accent-color: var(--text);
+}
+.orientation .choice span {
+  display: grid;
+  gap: 2px;
+}
+.orientation .choice small {
+  color: var(--muted);
+}
+.orientation .picked {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-left: 6px solid var(--accent);
+  background: var(--surface-2);
+  font-weight: 600;
+}
+.dropzone {
+  position: relative;
+}
+.preview.picking canvas {
+  cursor: crosshair;
+}
+.pick-banner {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 8px 14px;
+  background: var(--black);
+  color: var(--accent);
+  font-weight: 800;
+  border-radius: var(--radius-sm);
+  pointer-events: none;
+  white-space: nowrap;
 }

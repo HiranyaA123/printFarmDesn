@@ -4,8 +4,13 @@
 // placed). Overlapping bodies (the tag notch) are sliced as one object.
 // TODO(verify): a test print shows each notch fused to its part on layer 1.
 import { boundingBox, parseStl, type Mesh } from '../mesh/mesh.ts';
-import { orientationCandidates, writeRotatedStl, type Matrix3 } from '../orient/orient.ts';
-import type { RulesConfig } from '@print-farm/shared';
+import {
+  orientationCandidates,
+  pickedRotation,
+  writeRotatedStl,
+  type Matrix3,
+} from '../orient/orient.ts';
+import { PICKED_CANDIDATE, type OrientationChoice, type RulesConfig } from '@print-farm/shared';
 import { tagMesh } from './tag.ts';
 import type { PlateLayout } from './planner.ts';
 
@@ -23,14 +28,20 @@ export function normalize(mesh: Mesh): Mesh {
 
 /**
  * The part as the approved candidate prints it. Face candidates are recomputed from
- * the original STL (deterministic); "auto" uses the oriented mesh saved at check time.
+ * the original STL (deterministic); "auto" uses the oriented mesh saved at check time;
+ * "picked" uses the face the team chose (stored on the job).
  */
 export function orientedMesh(
   original: Mesh,
   candidateId: string,
   opts: { max: number; minFaceAreaMm2: number },
-  autoMesh: Mesh | null
+  autoMesh: Mesh | null,
+  picked: OrientationChoice | null = null
 ): Mesh {
+  if (candidateId === PICKED_CANDIDATE) {
+    if (!picked) throw new Error("The team's orientation is missing; re-check the job.");
+    return normalize(parseStl(writeRotatedStl(original, pickedRotation(picked.down))));
+  }
   if (candidateId === 'auto') {
     if (!autoMesh) throw new Error('The auto-oriented model is missing; re-check the job.');
     return normalize(autoMesh);

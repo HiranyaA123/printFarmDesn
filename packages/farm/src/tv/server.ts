@@ -18,6 +18,7 @@ export interface TvSnapshot {
     bedTempC: number | null;
     plateClear: boolean;
     plate: string | null;
+    disabled: boolean;
   }>;
   arm: {
     online: boolean;
@@ -52,6 +53,7 @@ export function tvSnapshot(input: {
     bedTempC: p.bedTempC,
     plateClear: p.plateClear,
     plate: p.currentPlateId,
+    disabled: p.disabled,
   }));
   const busy =
     input.printers.find((p) => p.currentPlateId && p.armEnabled) ??
@@ -106,7 +108,7 @@ export async function startTv(opts: {
 
 const PAGE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Print Farm · UNSW DESN1000</title>
+<title>Print Farm · DESN1000 Morphing Wing</title>
 <style>
 :root{--bg:#0a0a0a;--panel:#141414;--line:#232323;--text:#f4f4f2;--muted:#a3a3a0;--good:#4ade80;--warn:#fbbf24;--bad:#f87171;--accent:#ffe600}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:18px/1.4 'Inter','Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;-webkit-font-smoothing:antialiased;height:100vh;display:grid;grid-template-rows:auto 1fr auto;gap:14px;padding:0 20px 20px;border-top:6px solid var(--accent)}
@@ -124,7 +126,7 @@ footer{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap
 .chip{display:inline-flex;align-items:center;gap:8px;padding:2px 10px;border:1px solid var(--line);border-radius:99px;font-size:13px;font-weight:600}.chip::before{content:'';width:8px;height:8px;border-radius:50%;background:currentColor}.clear{color:var(--good)}.notclear{color:var(--warn)}
 .off{opacity:.5}.queue{font-size:15px;color:var(--muted)}
 </style></head><body>
-<header class="brandbar"><div class="brand"><svg width="36" height="36" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#FFE600"/><rect x="7" y="20" width="18" height="4" rx="1.5"/><rect x="9" y="14" width="14" height="4" rx="1.5"/><rect x="11" y="8" width="10" height="4" rx="1.5"/></svg><div><b>Print Farm</b><small>UNSW · DESN1000</small></div></div><div class="clock" id="clock"></div></header>
+<header class="brandbar"><div class="brand"><svg width="36" height="36" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#FFE600"/><rect x="7" y="20" width="18" height="4" rx="1.5"/><rect x="9" y="14" width="14" height="4" rx="1.5"/><rect x="11" y="8" width="10" height="4" rx="1.5"/></svg><div><b>Print Farm</b><small>DESN1000 · Morphing Wing</small></div></div><div class="clock" id="clock"></div></header>
 <main><div class="frame"><img id="frame" alt=""><div class="none" id="noframe">No camera frame</div></div>
 <aside class="side"><div><h2>Arm</h2><div class="big" id="arm">—</div><div id="armmode" class="queue"></div></div>
 <div><h2>Cycle</h2><div id="cycle">—</div></div><div><h2>Camera agrees with demos</h2><div class="big" id="agree">—</div></div>
@@ -139,7 +141,7 @@ $('armmode').textContent=s.arm&&s.arm.mode?(s.arm.mode==='advisory'?'Watching on
 $('cycle').textContent=s.arm&&s.arm.cycle?s.arm.cycle:'—';
 $('agree').textContent=s.arm&&s.arm.agreementRate!=null?Math.round(s.arm.agreementRate*100)+'%':'—';
 $('qcount').textContent=s.queue.count;$('qnext').textContent=s.queue.next.length?'Next: #'+s.queue.next.join(', #'):'';
-$('printers').innerHTML=s.printers.map(p=>'<div class="tile '+(p.online?'':'off')+'"><h3>'+esc(p.name)+'</h3><div>'+esc(p.online?(p.state||'?'):'offline')+(p.bedTempC!=null?' · bed '+p.bedTempC+'°C':'')+'</div><div class="bar"><span style="width:'+(p.progressPct||0)+'%"></span></div><span class="chip '+(p.plateClear?'clear':'notclear')+'">'+(p.plateClear?'Plate clear':'Plate not clear')+'</span></div>').join('');}
+$('printers').innerHTML=s.printers.map(p=>'<div class="tile '+(p.online&&!p.disabled?'':'off')+'"><h3>'+esc(p.name)+'</h3><div>'+esc(p.disabled?'Out of service':p.online?(p.state||'?'):'offline')+(p.bedTempC!=null?' · bed '+p.bedTempC+'°C':'')+'</div><div class="bar"><span style="width:'+(p.progressPct||0)+'%"></span></div><span class="chip '+(p.plateClear?'clear':'notclear')+'">'+(p.plateClear?'Plate clear':'Plate not clear')+'</span></div>').join('');}
 function connect(){const ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/tv/ws');ws.onmessage=(e)=>render(JSON.parse(e.data));ws.onclose=()=>setTimeout(connect,2000)}
 connect();
 const tick=()=>{const c=document.getElementById('clock');if(c)c.textContent=new Date().toLocaleTimeString('en-AU',{hour:'numeric',minute:'2-digit'})};tick();setInterval(tick,10000);

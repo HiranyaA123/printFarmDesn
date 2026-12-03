@@ -2,9 +2,19 @@
 // ready shelf, team PIN resets and the activity log (BUILD_SPEC 6.2 Demo UI, 12.3).
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { JOB_STATES, printerRecordSchema } from '@print-farm/shared';
+import {
+  describeSettings,
+  JOB_STATES,
+  newPrinterSchema,
+  orientationChoiceSchema,
+  printerRecordSchema,
+  printSettingsSchema,
+  settingsProblems,
+} from '@print-farm/shared';
 import {
   createSession,
   DEMO_SESSION_HOURS,
@@ -16,9 +26,47 @@ import {
 import { activity, COMMAND_TYPES, commands, farmStatus, jobs, teams } from './db.ts';
 import { applyJobEvent, demoJobView, getJob, HttpError, logActivity } from './jobs.ts';
 import { requireDemo, sessionCookie, type Ctx } from './app.ts';
+import { redactPayload } from './routes-farm.ts';
 
 /** The farm reports at least every pollSeconds; after this the snapshot is shown as stale. */
 export const STATUS_STALE_MS = 60_000;
+/** A nightly backup older than this is late (BUILD_SPEC 12.13). */
+export const BACKUP_LATE_MS = 36 * 3_600_000;
+const backupStatusSchema = z.object({
+  at: z.string(),
+  ok: z.boolean(),
+  mirror: z.boolean().default(false),
+  message: z.string().max(2000),
+});
+
+/** The nightly backup's last result (written by tools/backup.ts); null = never ran here. */
+async function backupAlert(dataDir: string, now: number) {
+  const raw = await readFile(path.join(dataDir, 'backup-status.json'), 'utf8').catch(() => null);
+  if (raw === null) return null;
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    // unreadable: treated like a failed backup below
+  }
+  const s = backupStatusSchema.safeParse(parsed);
+  if (!s.success)
+    return {
+      level: 'bad' as const,
+      message: 'The last backup left an unreadable status. Check runtime/logs/supervisor.log.',
+    };
+  if (!s.data.ok)
+    return {
+      level: 'bad' as const,
+      message: `The last backup had a problem: ${s.data.message}. See RUNBOOK "Backups".`,
+    };
+  if (now - Date.parse(s.data.at) > BACKUP_LATE_MS)
+    return {
+      level: 'warn' as const,
+      message: `No backup since ${new Date(s.data.at).toLocaleString('en-AU', { timeZone: 'Australia/Sydney' })}. Is the farm computer running npm start?`,
+    };
+  return null;
+}
 /** A plate can't be declared clear while the printer may still be using it. */
 export const BUSY_GCODE_STATES = ['PREPARE', 'RUNNING', 'PAUSE'];
 const ON_PRINTER = ['dispatching', 'printing', 'cooling', 'clearing', 'needs_demo'] as const;
@@ -35,6 +83,17 @@ export function farmSnapshotSchema() {
       })
       .nullable()
       .default(null),
+    /** Queued jobs whose plate keeps failing to slice (BUILD_SPEC 12.13). */
+    heldJobs: z
+      .array(
+        z.object({
+          number: z.number().int(),
+          failures: z.number().int(),
+          error: z.string().max(300),
+        })
+      )
+      .max(200)
+      .default([]),
   });
 }
 
@@ -173,6 +232,51 @@ export function registerDemoRoutes(app: FastifyInstance, ctx: Ctx) {
     );
   });
 
+  // A demo fixes the print settings (e.g. turns supports on) and the farm checks the
+  // job again with them; it then comes back for approval (BUILD_SPEC 12.12).
+  app.post('/api/demo/jobs/:id/settings', async (req) => {
+    const auth = requireDemo(req);
+    const body = z
+      .object({
+        printSettings: printSettingsSchema,
+        /** Absent = keep the team's choice; null = let the farm choose. */
+        orientation: orientationChoiceSchema.nullable().optional(),
+      })
+      .parse(req.body);
+    const problems = settingsProblems(body.printSettings, ctx.studentSettings);
+    if (problems.length) throw new HttpError(400, problems.join(' '));
+    const job = getJob(db, (req.params as { id: string }).id);
+    const before = job.printSettings ?? ctx.studentSettings.defaults;
+    const old = new Map(describeSettings(before));
+    const changes = describeSettings(body.printSettings)
+      .filter(([k, v]) => old.get(k) !== v)
+      .map(([k, v]) => `${k}: ${old.get(k)} → ${v}`);
+    const orientationChanged =
+      body.orientation !== undefined && !!job.orientation !== !!body.orientation;
+    if (orientationChanged)
+      changes.push(body.orientation ? 'Orientation: picked face' : 'Orientation: farm chooses');
+    if (!changes.length) throw new HttpError(400, 'Nothing changed.');
+    const reason = changes.join('; ');
+    return demoJobView(
+      db,
+      applyJobEvent(ctx, job.id, 'recheck', `demo:${auth.demoName}`, {
+        reason,
+        patch: {
+          printSettings: body.printSettings,
+          ...(body.orientation !== undefined ? { orientation: body.orientation } : {}),
+          // A new check means a new approval.
+          chosenCandidateId: null,
+          approvedAt: null,
+          demoDecision: null,
+          plateId: null,
+          printerId: null,
+          failureReason: null,
+        },
+        detail: { changes },
+      })
+    );
+  });
+
   app.post('/api/demo/jobs/:id/collected', async (req) => {
     const auth = requireDemo(req);
     return demoJobView(
@@ -190,7 +294,13 @@ export function registerDemoRoutes(app: FastifyInstance, ctx: Ctx) {
       .where(isNull(commands.ackedAt))
       .orderBy(asc(commands.createdAt))
       .all();
-    const recent = db.select().from(commands).orderBy(desc(commands.createdAt)).limit(20).all();
+    const recent = db
+      .select()
+      .from(commands)
+      .orderBy(desc(commands.createdAt))
+      .limit(20)
+      .all()
+      .map((c) => ({ ...c, payload: redactPayload(c.payload) }));
     // Which prints are on each printer, so a demo knows whose parts they are removing.
     const onPrinters = db
       .select({
@@ -209,10 +319,57 @@ export function registerDemoRoutes(app: FastifyInstance, ctx: Ctx) {
       snapshot: row?.snapshot ?? null,
       updatedAt: row?.updatedAt ?? null,
       stale: !row || ctx.now().getTime() - new Date(row.updatedAt).getTime() > STATUS_STALE_MS,
-      pending,
+      pending: pending.map((c) => ({ ...c, payload: redactPayload(c.payload) })),
       recent,
       jobs: onPrinters,
     };
+  });
+
+  // Add a printer (BUILD_SPEC 12.12). The farm creates the driver; the access code is
+  // dropped from the portal's database as soon as the farm acknowledges.
+  app.post('/api/demo/printers', async (req) => {
+    const auth = requireDemo(req);
+    const printer = newPrinterSchema.parse(req.body);
+    const row = db.select().from(farmStatus).where(eq(farmStatus.id, 1)).get();
+    const snapshot = row ? farmSnapshotSchema().safeParse(row.snapshot) : null;
+    const taken = new Set([
+      ...(snapshot?.success ? snapshot.data.printers.map((p) => p.id) : []),
+      ...db
+        .select({ id: commands.printerId })
+        .from(commands)
+        .where(and(eq(commands.type, 'add_printer'), isNull(commands.ackedAt)))
+        .all()
+        .map((c) => c.id),
+    ]);
+    if (
+      snapshot?.success &&
+      snapshot.data.printers.some((p) => p.name.toLowerCase() === printer.name.toLowerCase())
+    )
+      throw new HttpError(409, `There is already a printer called ${printer.name}.`);
+    const base =
+      printer.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 30) || 'printer';
+    let id = base;
+    for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+    const command = {
+      id: randomUUID(),
+      type: 'add_printer' as const,
+      printerId: id,
+      by: `demo:${auth.demoName}`,
+      createdAt: ctx.now().toISOString(),
+      payload: printer,
+    };
+    db.insert(commands).values(command).run();
+    // Never put the access code in the activity log.
+    logActivity(db, ctx.now(), command.by, 'command.add_printer', id, {
+      commandId: command.id,
+      name: printer.name,
+      driver: printer.driver,
+    });
+    return { ...command, payload: redactPayload(command.payload) };
   });
 
   // Printer actions become commands the farm executes and acknowledges (BUILD_SPEC 6.2).
@@ -220,7 +377,7 @@ export function registerDemoRoutes(app: FastifyInstance, ctx: Ctx) {
     const auth = requireDemo(req);
     const body = z
       .object({
-        type: z.enum(COMMAND_TYPES),
+        type: z.enum(COMMAND_TYPES).exclude(['add_printer']),
         printerId: z.string().regex(/^[a-z0-9-]+$/),
         confirm: z.boolean().optional(),
       })
@@ -233,6 +390,11 @@ export function registerDemoRoutes(app: FastifyInstance, ctx: Ctx) {
       ? snapshot.data.printers.find((p) => p.id === body.printerId)
       : undefined;
     if (!printer) throw new HttpError(409, 'That printer is not reported by the farm right now.');
+    if (body.type === 'remove_printer') {
+      if (body.confirm !== true) throw new HttpError(400, 'Confirm removing the printer first.');
+      if (!printer.removable)
+        throw new HttpError(409, `${printer.name} is set up in farm.yaml; turn it off instead.`);
+    }
     // The farm enforces this too (safety invariants, BUILD_SPEC 10); refuse it here first.
     if (body.type === 'plate_cleared' && BUSY_GCODE_STATES.includes(printer.gcodeState ?? ''))
       throw new HttpError(409, `${printer.name} is still printing. Wait until it has finished.`);
@@ -277,10 +439,18 @@ export function registerDemoRoutes(app: FastifyInstance, ctx: Ctx) {
       });
     const snapshot = row ? farmSnapshotSchema().safeParse(row.snapshot) : null;
     for (const p of snapshot?.success ? snapshot.data.printers : []) {
+      if (p.disabled) continue; // out of service on purpose
       if (!p.online) alerts.push({ level: 'warn', message: `${p.name} is offline.` });
       else if (p.errors.length)
         alerts.push({ level: 'bad', message: `${p.name} reports: ${p.errors.join(', ')}` });
     }
+    const backup = await backupAlert(ctx.storage.root, now);
+    if (backup) alerts.push(backup);
+    for (const h of snapshot?.success ? snapshot.data.heldJobs : [])
+      alerts.push({
+        level: 'bad',
+        message: `Print #${h.number} would not slice onto a plate (${h.failures} tries: ${h.error}). The rest of the queue keeps printing. Fix its settings in All prints, or cancel it.`,
+      });
     const since = (ms: number) => new Date(now - ms).toISOString();
     const failed = db
       .select({ number: jobs.number })

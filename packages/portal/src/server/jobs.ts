@@ -2,12 +2,13 @@
 // through the shared state machine, writes history and the activity log, and is
 // done inside one SQLite transaction.
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import {
   canTransition,
   transition,
   type JobEvent,
   type JobState,
+  type OrientationChoice,
   type PrintSettings,
 } from '@print-farm/shared';
 import type { Logger } from '@print-farm/shared';
@@ -61,11 +62,17 @@ export function teamUpdates(db: PortalDb, teamId: string, seenAt: string | null,
       state: jobHistory.state,
       at: jobHistory.at,
       by: jobHistory.by,
+      event: jobHistory.event,
       reason: jobHistory.reason,
     })
     .from(jobHistory)
     .innerJoin(jobs, eq(jobs.id, jobHistory.jobId))
-    .where(and(eq(jobs.teamId, teamId), inArray(jobHistory.state, UPDATE_STATES)))
+    .where(
+      and(
+        eq(jobs.teamId, teamId),
+        or(inArray(jobHistory.state, UPDATE_STATES), eq(jobHistory.event, 'recheck'))
+      )
+    )
     .orderBy(desc(jobHistory.id))
     .limit(limit)
     .all()
@@ -76,9 +83,13 @@ export function teamUpdates(db: PortalDb, teamId: string, seenAt: string | null,
       title: u.title,
       state: u.state,
       at: u.at,
-      message: `Print #${u.number} "${u.title}" ${TEAM_UPDATES[u.state]}.`,
-      // Demo names stay with demos; a rejection or failure reason is shown.
-      reason: u.state === 'rejected' || u.state === 'failed' ? u.reason : null,
+      message:
+        u.event === 'recheck'
+          ? `A demo changed the print settings of #${u.number} "${u.title}"; it is being checked again.`
+          : `Print #${u.number} "${u.title}" ${TEAM_UPDATES[u.state]}.`,
+      // Demo names stay with demos; a rejection or failure reason, or what a demo changed, is shown.
+      reason:
+        u.state === 'rejected' || u.state === 'failed' || u.event === 'recheck' ? u.reason : null,
       byTeam: u.by.startsWith('team:'),
       unseen: !seenAt || u.at > seenAt,
     }));
@@ -105,6 +116,7 @@ export function createJob(
     studentNote: string;
     previousJobId: string | null;
     printSettings: PrintSettings;
+    orientation?: OrientationChoice | null;
     files: Array<{ kind: 'stl' | 'view'; name: string; size: number }>;
   },
   id = randomUUID()
@@ -129,6 +141,7 @@ export function createJob(
         state: 'uploaded',
         previousJobId: input.previousJobId,
         printSettings: input.printSettings,
+        orientation: input.orientation ?? null,
       })
       .run();
     db.insert(jobHistory)
@@ -227,6 +240,7 @@ export function teamJobView(db: PortalDb, job: JobRow) {
     state: job.state,
     previousJobId: job.previousJobId,
     printSettings: job.printSettings,
+    orientation: job.orientation,
     cancellable: canTransition(job.state, 'cancel'),
     history: jobHistoryOf(db, job.id).map((h) => ({
       state: h.state,
@@ -268,6 +282,7 @@ export function demoJobView(db: PortalDb, job: JobRow) {
     ...job,
     cancellable: canTransition(job.state, 'cancel'),
     requeueable: canTransition(job.state, 'requeue'),
+    recheckable: canTransition(job.state, 'recheck'),
     history: jobHistoryOf(db, job.id),
     files: jobFilesOf(db, job.id).map((f) => ({ kind: f.kind, name: f.name, size: f.size })),
   };

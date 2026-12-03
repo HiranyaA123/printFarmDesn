@@ -95,6 +95,13 @@ async function readFiles(req: FastifyRequest, limits: Record<string, number>) {
   return { fields, files };
 }
 
+/** A command's details without secrets, for storing after the ack and for showing demos. */
+export function redactPayload(payload: Record<string, unknown> | null) {
+  if (!payload) return null;
+  const { accessCode: _secret, ...rest } = payload;
+  return rest;
+}
+
 export function registerFarmRoutes(app: FastifyInstance, ctx: Ctx) {
   const { db } = ctx;
 
@@ -124,6 +131,7 @@ export function registerFarmRoutes(app: FastifyInstance, ctx: Ctx) {
         title: j.title,
         studentNote: j.studentNote, // untrusted text: the farm passes it to the AI as data only
         printSettings: j.printSettings, // null only for jobs from before settings existed
+        orientation: j.orientation,
         files: jobFilesOf(db, j.id).map((f) => f.name),
       })),
       queued: pick('queued').map((j) => ({
@@ -134,6 +142,7 @@ export function registerFarmRoutes(app: FastifyInstance, ctx: Ctx) {
         chosenCandidateId: j.chosenCandidateId,
         checkReport: j.checkReport,
         printSettings: j.printSettings,
+        orientation: j.orientation,
         files: jobFilesOf(db, j.id).map((f) => f.name),
       })),
       commands: db
@@ -300,7 +309,13 @@ export function registerFarmRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!command) throw new HttpError(404, 'Command not found.');
     if (command.ackedAt) return command;
     db.update(commands)
-      .set({ ackedAt: ctx.now().toISOString(), ok: body.ok, message: body.message ?? null })
+      .set({
+        ackedAt: ctx.now().toISOString(),
+        ok: body.ok,
+        message: body.message ?? null,
+        // The farm has the printer details now: don't keep its access code here.
+        ...(command.payload ? { payload: redactPayload(command.payload) } : {}),
+      })
       .where(eq(commands.id, id))
       .run();
     logActivity(

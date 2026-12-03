@@ -1,11 +1,12 @@
-// Check worker: polls the portal for uploaded jobs, checks one at a time and posts
-// the result (BUILD_SPEC 6.1 + 6.2). Slicing problems become rule results the team
+// Check worker: polls the portal for uploaded jobs, checks up to slicer.concurrency at
+// once, oldest first, and posts the results (BUILD_SPEC 6.1 + 6.2, 12.13). Slicing problems become rule results the team
 // can act on; crashes of the pipeline itself are retried, then handed to a demo.
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   checkReportSchema,
   type Logger,
+  type OrientationChoice,
   type PrintSettings,
   type RulesConfig,
 } from '@print-farm/shared';
@@ -15,6 +16,19 @@ import { checkModel } from './check.ts';
 import { runAiCheck, type AiProvider } from '../ai/ai.ts';
 
 export const MAX_CHECK_ATTEMPTS = 3;
+
+/** Run fn over items, oldest first, with at most `limit` running at once. */
+export async function eachLimited<T>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<void>
+): Promise<void> {
+  let next = 0;
+  const lane = async () => {
+    while (next < items.length) await fn(items[next++]!);
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, lane));
+}
 
 export interface WorkerOptions {
   portal: PortalClient;
@@ -28,6 +42,8 @@ export interface WorkerOptions {
   keepFiles?: boolean;
   /** AI notes for demos (M2); null or absent = AI check disabled. */
   ai?: AiProvider | null;
+  /** Jobs checked at the same time (slicer.concurrency); default 1. */
+  concurrency?: number;
 }
 
 export class CheckWorker {
@@ -54,21 +70,22 @@ export class CheckWorker {
             this.opts.log.warn({ jobId: job.id, err: e.message }, 'could not requeue')
           );
     }
-    for (const job of work.check) {
+    await eachLimited(work.check, this.opts.concurrency ?? 1, async (job) => {
       try {
         await this.checkJob(
           job.id,
           job.number,
           job.files.filter((f) => /^view-\d\.png$/.test(f)),
           job.printSettings ?? undefined,
-          { title: job.title, studentNote: job.studentNote }
+          { title: job.title, studentNote: job.studentNote },
+          job.orientation ?? null
         );
         done++;
       } catch (error) {
         // e.g. the team cancelled it meanwhile (409/404): skip it, keep checking the rest.
         this.opts.log.warn({ jobId: job.id, err: (error as Error).message }, 'skipped job');
       }
-    }
+    });
     return done;
   }
 
@@ -77,7 +94,8 @@ export class CheckWorker {
     number: number,
     views: string[],
     printSettings?: PrintSettings,
-    text: { title: string; studentNote: string } = { title: '', studentNote: '' }
+    text: { title: string; studentNote: string } = { title: '', studentNote: '' },
+    orientation: OrientationChoice | null = null
   ) {
     const { portal, log } = this.opts;
     const jobLog = log.child({ jobId, number });
@@ -98,6 +116,7 @@ export class CheckWorker {
         minFaceAreaMm2: this.opts.minFaceAreaMm2,
         supportPenaltySecondsPerGram: this.opts.supportPenaltySecondsPerGram,
         printSettings,
+        orientation,
         log: jobLog,
       });
       report.previews.views = views;

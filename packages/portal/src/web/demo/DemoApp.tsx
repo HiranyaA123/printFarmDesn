@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type { JobState, PrinterRecord } from '@print-farm/shared';
 import type { DemoJobView } from '../../server/jobs.ts';
 import { api, fileUrl } from '../api.ts';
 import { describeSettings } from '@print-farm/shared/settings-labels';
+import type { PrintSettings } from '@print-farm/shared/print-settings';
+import { SettingsPicker, type PrintOptions } from '../team/SettingsPicker.tsx';
 import {
   Field,
   formatMinutes,
@@ -163,172 +165,381 @@ function DemoHome({ name, onLogout }: { name: string; onLogout: () => void }) {
 }
 
 // ---------- approval queue ----------
+// Each print is one collapsed row with the facts a demo needs and quick Approve /
+// Reject; expanding it shows the views, orientations, rules, AI notes and settings.
 function Queue() {
   const [jobs, setJobs] = useState<DemoJobView[] | null>(null);
+  const [options, setOptions] = useState<PrintOptions | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState('');
   const load = () =>
     api<DemoJobView[]>('/api/demo/queue').then(setJobs, (e: Error) => setError(e.message));
   usePoll(load, 20_000);
+  useEffect(() => {
+    api<PrintOptions>('/api/print-options').then(setOptions, () => undefined);
+  }, []);
   if (error) return <Notice tone="bad">{error}</Notice>;
   if (!jobs) return <p className="loading">Loading…</p>;
   if (!jobs.length) return <p className="empty-line">Nothing waiting for approval.</p>;
   return (
-    <div className="stack">
+    <div className="approvals">
+      <p className="muted small">
+        {jobs.length} waiting · oldest first · open a print to see its orientations, checks and
+        settings
+      </p>
       {jobs.map((j) => (
-        <ApprovalCard key={j.id} job={j} onDone={load} />
+        <ApprovalCard
+          key={j.id}
+          job={j}
+          options={options}
+          open={open === j.id}
+          onToggle={() => setOpen(open === j.id ? null : j.id)}
+          onDone={() => {
+            if (open === j.id) setOpen(null);
+            load();
+          }}
+        />
       ))}
     </div>
   );
 }
 
-function ApprovalCard({ job, onDone }: { job: DemoJobView; onDone: () => void }) {
+const REJECT_REASONS = [
+  'This is not part of the DESN1000 coursework.',
+  'The part is too big for the printers. Split it into smaller pieces that join together.',
+  'Some walls are too thin to print. Make them at least 1 mm thick.',
+  'Please talk to a demo in the lab before printing this.',
+];
+
+function ApprovalCard({
+  job,
+  options,
+  open,
+  onToggle,
+  onDone,
+}: {
+  job: DemoJobView;
+  options: PrintOptions | null;
+  open: boolean;
+  onToggle: () => void;
+  onDone: () => void;
+}) {
   const report = job.checkReport!;
   const [candidate, setCandidate] = useState(report.chosenId ?? '');
   const [rejecting, setRejecting] = useState(false);
   const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const act = async (url: string, body: unknown) => {
     setError('');
+    setBusy(true);
     try {
       await api(url, { body });
       onDone();
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      setBusy(false);
     }
   };
   const flags = report.ai?.flags ?? [];
+  const chosen = report.candidates.find((c) => c.id === candidate);
+  const settings = job.printSettings;
+  const custom =
+    !!settings && !!options && JSON.stringify(settings) !== JSON.stringify(options.limits.defaults);
+  const thumb =
+    job.files.find((f) => f.kind === 'thumbnail') ?? job.files.find((f) => f.kind === 'view');
+  const startReject = () => {
+    if (!open) onToggle();
+    setRejecting(true);
+  };
   return (
-    <article className="card approval">
-      <div className="approval-head">
-        <div>
-          <span className="team-code">{job.teamId}</span>
-          <h2>
-            #{job.number} {job.title}
-          </h2>
-          <p className="muted small">Uploaded {formatTime(job.createdAt)}</p>
-        </div>
-        {flags.length > 0 && (
-          <span className="chip chip-warn">
-            <i aria-hidden="true" />
-            AI flagged {flags.length}
-          </span>
-        )}
-      </div>
-      {job.studentNote && <p className="student-note">“{job.studentNote}”</p>}
-      {job.printSettings && (
-        <p className="settings-line small">
-          {describeSettings(job.printSettings)
-            .map(([k, v]) => `${k}: ${v}`)
-            .join(' · ')}
-        </p>
-      )}
-      <div className="gallery small">
-        {job.files
-          .filter((f) => f.kind === 'view' || f.kind === 'thumbnail')
-          .map((f) => (
-            <a key={f.name} href={fileUrl(job.id, f.name)} target="_blank" rel="noreferrer">
-              <img src={fileUrl(job.id, f.name)} alt={f.name} loading="lazy" />
-            </a>
-          ))}
-      </div>
-      <table className="candidates">
-        <thead>
-          <tr>
-            <th>Use</th>
-            <th>Orientation</th>
-            <th>Time</th>
-            <th>Filament</th>
-            <th>Support</th>
-            <th>Height</th>
-          </tr>
-        </thead>
-        <tbody>
-          {report.candidates.map((c) => (
-            <tr key={c.id} className={c.ok ? '' : 'disabled'}>
-              <td>
-                <input
-                  type="radio"
-                  name={`cand-${job.id}`}
-                  checked={candidate === c.id}
-                  disabled={!c.ok}
-                  onChange={() => setCandidate(c.id)}
-                  aria-label={`Use ${c.label}`}
-                />
-              </td>
-              <td>
-                {c.label}
-                {c.id === report.chosenId && <span className="muted small"> (best)</span>}
-                {c.error && <div className="small bad-text">{c.error}</div>}
-              </td>
-              <td>{formatMinutes(c.printSeconds)}</td>
-              <td>{c.filamentG?.toFixed(1) ?? '—'} g</td>
-              <td>{c.supportG !== undefined ? `${c.supportG.toFixed(1)} g` : '—'}</td>
-              <td>{c.heightMm?.toFixed(0) ?? '—'} mm</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <ul className="rules compact">
-        {report.rules.map((r) => (
-          <li key={r.id} className={r.pass ? 'pass' : 'fail'}>
-            <span aria-hidden="true">{r.pass ? '✓' : '✕'}</span>
-            <span>{r.message}</span>
-          </li>
-        ))}
-      </ul>
-      {report.ai ? (
-        <div className="ai-box">
-          <strong>AI notes (advice only)</strong>
-          {report.ai.demoNote && <p>{report.ai.demoNote}</p>}
-          {flags.map((f, i) => (
-            <p key={i} className="small">
-              <span className="chip chip-warn">
-                <i aria-hidden="true" />
-                {f.type.replace('_', ' ')}
-              </span>{' '}
-              {f.detail}
-            </p>
-          ))}
-        </div>
-      ) : (
-        <p className="muted small">AI check {report.aiStatus ?? 'not run'}.</p>
-      )}
-      {error && <Notice tone="bad">{error}</Notice>}
-      {rejecting ? (
-        <div className="stack">
-          <Field label="Message to the team (required)">
-            <textarea
-              rows={3}
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              autoFocus
+    <article className={`card approval${open ? ' open' : ''}`}>
+      <div className="approval-row">
+        <button
+          type="button"
+          className="approval-toggle"
+          aria-expanded={open}
+          onClick={onToggle}
+          title={open ? 'Hide details' : 'Show details'}
+        >
+          {thumb ? (
+            <img
+              className="approval-thumb"
+              src={fileUrl(job.id, thumb.name)}
+              alt=""
+              loading="lazy"
             />
-          </Field>
-          <div className="actions">
-            <button
-              className="danger"
-              onClick={() => act(`/api/demo/jobs/${job.id}/reject`, { message })}
-            >
-              Send rejection
-            </button>
-            <button onClick={() => setRejecting(false)}>Back</button>
-          </div>
-        </div>
-      ) : (
-        <div className="actions">
+          ) : (
+            <span className="approval-thumb" />
+          )}
+          <span className="team-code">{job.teamId}</span>
+          <span className="approval-title">
+            <strong>
+              #{job.number} {job.title}
+            </strong>
+            <span className="muted small">
+              {chosen
+                ? `${formatMinutes(chosen.printSeconds)} · ${chosen.filamentG?.toFixed(0) ?? '—'} g${
+                    chosen.supportG ? ` (${chosen.supportG.toFixed(0)} g support)` : ''
+                  } · ${chosen.heightMm?.toFixed(0) ?? '—'} mm tall`
+                : 'No orientation chosen'}{' '}
+              · uploaded {formatTime(job.createdAt)}
+            </span>
+          </span>
+          <span className="approval-flags">
+            {flags.length > 0 && <Tag tone="warn">AI flagged {flags.length}</Tag>}
+            {settings?.supports === 'off' && <Tag tone="warn">No supports</Tag>}
+            {job.orientation && <Tag tone="info">Team picked orientation</Tag>}
+            {custom && <Tag tone="info">Custom settings</Tag>}
+            {job.studentNote && <Tag tone="info">Note</Tag>}
+          </span>
+          <span className="chev" aria-hidden="true" />
+        </button>
+        <div className="approval-quick">
           <button
             className="primary"
+            disabled={busy || !chosen?.ok}
             onClick={() => act(`/api/demo/jobs/${job.id}/approve`, { candidateId: candidate })}
           >
-            Approve{candidate !== report.chosenId ? ' with this orientation' : ''}
+            Approve
           </button>
-          <button onClick={() => setRejecting(true)}>Reject…</button>
-          <a className="button" href={fileUrl(job.id, 'model.stl')}>
-            Download STL
-          </a>
+          <button disabled={busy} onClick={startReject}>
+            Reject
+          </button>
+        </div>
+      </div>
+      {error && <Notice tone="bad">{error}</Notice>}
+      {open && (
+        <div className="approval-body">
+          {job.studentNote && <p className="student-note">“{job.studentNote}”</p>}
+          <div className="gallery small">
+            {job.files
+              .filter((f) => f.kind === 'view' || f.kind === 'thumbnail')
+              .map((f) => (
+                <a key={f.name} href={fileUrl(job.id, f.name)} target="_blank" rel="noreferrer">
+                  <img src={fileUrl(job.id, f.name)} alt={f.name} loading="lazy" />
+                </a>
+              ))}
+          </div>
+          <h3 className="sub">Orientation</h3>
+          <table className="candidates">
+            <thead>
+              <tr>
+                <th>Use</th>
+                <th>Orientation</th>
+                <th>Time</th>
+                <th>Filament</th>
+                <th>Support</th>
+                <th>Height</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.candidates.map((c) => (
+                <tr key={c.id} className={c.ok ? '' : 'disabled'}>
+                  <td>
+                    <input
+                      type="radio"
+                      name={`cand-${job.id}`}
+                      checked={candidate === c.id}
+                      disabled={!c.ok}
+                      onChange={() => setCandidate(c.id)}
+                      aria-label={`Use ${c.label}`}
+                    />
+                  </td>
+                  <td>
+                    {c.label}
+                    {c.id === report.chosenId && <span className="muted small"> (chosen)</span>}
+                    {c.error && <div className="small bad-text">{c.error}</div>}
+                  </td>
+                  <td>{formatMinutes(c.printSeconds)}</td>
+                  <td>{c.filamentG?.toFixed(1) ?? '—'} g</td>
+                  <td>{c.supportG !== undefined ? `${c.supportG.toFixed(1)} g` : '—'}</td>
+                  <td>{c.heightMm?.toFixed(0) ?? '—'} mm</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <h3 className="sub">Checks</h3>
+          <ul className="rules compact">
+            {report.rules.map((r) => (
+              <li key={r.id} className={r.pass ? 'pass' : 'fail'}>
+                <span aria-hidden="true">{r.pass ? '✓' : '✕'}</span>
+                <span>{r.message}</span>
+              </li>
+            ))}
+          </ul>
+          {report.ai ? (
+            <div className="ai-box">
+              <strong>AI notes (advice only)</strong>
+              {report.ai.demoNote && <p>{report.ai.demoNote}</p>}
+              {flags.map((f, i) => (
+                <p key={i} className="small">
+                  <Tag tone="warn">{f.type.replace('_', ' ')}</Tag> {f.detail}
+                </p>
+              ))}
+            </div>
+          ) : (
+            <p className="muted small">AI check {report.aiStatus ?? 'not run'}.</p>
+          )}
+          {options && <FixSettings job={job} options={options} onDone={onDone} />}
+          {rejecting ? (
+            <div className="stack reject-box">
+              <div className="presets" role="group" aria-label="Common reasons">
+                {REJECT_REASONS.map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    className="small-button"
+                    onClick={() => setMessage(r)}
+                  >
+                    {r.split('.')[0]}
+                  </button>
+                ))}
+              </div>
+              <Field label="Message to the team (required)">
+                <textarea
+                  rows={3}
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
+                  autoFocus
+                />
+              </Field>
+              <div className="actions">
+                <button
+                  className="danger"
+                  disabled={busy}
+                  onClick={() => act(`/api/demo/jobs/${job.id}/reject`, { message })}
+                >
+                  Send rejection
+                </button>
+                <button onClick={() => setRejecting(false)}>Back</button>
+              </div>
+            </div>
+          ) : (
+            <div className="actions">
+              <button
+                className="primary"
+                disabled={busy || !chosen?.ok}
+                onClick={() => act(`/api/demo/jobs/${job.id}/approve`, { candidateId: candidate })}
+              >
+                Approve{candidate !== report.chosenId ? ' with this orientation' : ''}
+              </button>
+              <button onClick={() => setRejecting(true)}>Reject…</button>
+              <a className="button" href={fileUrl(job.id, 'model.stl')}>
+                Download STL
+              </a>
+            </div>
+          )}
         </div>
       )}
     </article>
+  );
+}
+
+function Tag({ tone, children }: { tone: 'info' | 'warn' | 'bad' | 'good'; children: ReactNode }) {
+  return (
+    <span className={`chip chip-${tone}`}>
+      <i aria-hidden="true" />
+      {children}
+    </span>
+  );
+}
+
+/**
+ * Fix a print's settings (e.g. turn supports on) and send it back to be checked again.
+ * The farm slices it with the new settings and it returns for approval; the team's
+ * updates feed says what changed (BUILD_SPEC 12.12).
+ */
+function FixSettings({
+  job,
+  options,
+  onDone,
+}: {
+  job: DemoJobView;
+  options: PrintOptions;
+  onDone: () => void;
+}) {
+  const current = job.printSettings ?? options.limits.defaults;
+  const [draft, setDraft] = useState<PrintSettings>(current);
+  const [farmChooses, setFarmChooses] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const send = async (settings: PrintSettings, resetOrientation: boolean) => {
+    setError('');
+    setBusy(true);
+    try {
+      await api(`/api/demo/jobs/${job.id}/settings`, {
+        body: { printSettings: settings, ...(resetOrientation ? { orientation: null } : {}) },
+      });
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const allowed = options.limits.supports;
+  const dirty = JSON.stringify(draft) !== JSON.stringify(current) || farmChooses;
+  return (
+    <section className="fix">
+      <h3 className="sub">Fix the print settings</h3>
+      <p className="settings-line small">
+        {describeSettings(current)
+          .map(([k, v]) => `${k}: ${v}`)
+          .join(' · ')}
+      </p>
+      <div className="actions">
+        {current.supports === 'off' && allowed.includes('normal') && (
+          <button disabled={busy} onClick={() => send({ ...current, supports: 'normal' }, false)}>
+            Turn on supports and re-check
+          </button>
+        )}
+        {current.supports !== 'tree' && allowed.includes('tree') && (
+          <button disabled={busy} onClick={() => send({ ...current, supports: 'tree' }, false)}>
+            Use tree supports and re-check
+          </button>
+        )}
+        {job.orientation && (
+          <button disabled={busy} onClick={() => send(current, true)}>
+            Let the farm choose the orientation
+          </button>
+        )}
+        <button type="button" disabled={busy} onClick={() => setEditing(!editing)}>
+          {editing ? 'Hide settings' : 'Change other settings…'}
+        </button>
+      </div>
+      {editing && (
+        <div className="stack">
+          <SettingsPicker options={options} value={draft} onChange={setDraft} />
+          {job.orientation && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={farmChooses}
+                onChange={(e) => setFarmChooses(e.target.checked)}
+              />
+              <span>Also let the farm choose the orientation</span>
+            </label>
+          )}
+          <div className="actions">
+            <button
+              className="primary"
+              disabled={busy || !dirty}
+              onClick={() => send(draft, farmChooses)}
+            >
+              Re-check with these settings
+            </button>
+          </div>
+        </div>
+      )}
+      <p className="field-hint">
+        The farm slices it again (usually under a minute) and it comes back for approval. The team
+        sees what you changed.
+      </p>
+      {error && <Notice tone="bad">{error}</Notice>}
+    </section>
   );
 }
 
@@ -345,7 +556,14 @@ type PrintersResponse = {
   } | null;
   updatedAt: string | null;
   stale: boolean;
-  pending: Array<{ id: string; type: string; printerId: string; by: string; createdAt: string }>;
+  pending: Array<{
+    id: string;
+    type: string;
+    printerId: string;
+    by: string;
+    createdAt: string;
+    payload: { name?: string } | null;
+  }>;
   recent: Array<{
     id: string;
     type: string;
@@ -355,6 +573,7 @@ type PrintersResponse = {
     ackedAt: string | null;
     ok: boolean | null;
     message: string | null;
+    payload: { name?: string } | null;
   }>;
   jobs: Array<{
     id: string;
@@ -369,11 +588,13 @@ type PrintersResponse = {
 function Printers() {
   const [data, setData] = useState<PrintersResponse | null>(null);
   const [error, setError] = useState('');
+  const [adding, setAdding] = useState(false);
   const load = () =>
     api<PrintersResponse>('/api/demo/printers').then(setData, (e: Error) => setError(e.message));
   usePoll(load, 5_000);
   const command = async (type: string, printerId: string, question?: string) => {
     if (question && !confirm(question)) return;
+    setError('');
     try {
       await api('/api/demo/commands', { body: { type, printerId, confirm: true } });
       load();
@@ -384,8 +605,37 @@ function Printers() {
   if (!data)
     return error ? <Notice tone="bad">{error}</Notice> : <p className="loading">Loading…</p>;
   const printers = data.snapshot?.printers ?? [];
+  const adds = data.pending.filter((c) => c.type === 'add_printer');
+  const recentAddFailures = data.recent.filter(
+    (c) =>
+      c.type === 'add_printer' &&
+      c.ok === false &&
+      Date.now() - new Date(c.createdAt).getTime() < 15 * 60_000
+  );
   return (
     <div className="stack">
+      <div className="section-head">
+        <h2 className="section-title">Printers</h2>
+        {!adding && (
+          <button className="primary" onClick={() => setAdding(true)}>
+            + Add printer
+          </button>
+        )}
+      </div>
+      {adding && (
+        <AddPrinter
+          onClose={() => setAdding(false)}
+          onAdded={() => {
+            setAdding(false);
+            load();
+          }}
+        />
+      )}
+      {recentAddFailures.map((c) => (
+        <Notice key={c.id} tone="bad">
+          Could not add {c.payload?.name ?? c.printerId}: {c.message ?? 'the farm refused it'}
+        </Notice>
+      ))}
       {data.stale && (
         <Notice tone="warn">
           The farm has not reported {data.updatedAt ? `since ${formatTime(data.updatedAt)}` : 'yet'}
@@ -406,17 +656,27 @@ function Printers() {
           const onPlate = data.jobs.filter((j) => j.printerId === p.id);
           const busy = ['PREPARE', 'RUNNING', 'PAUSE'].includes(p.gcodeState ?? '');
           return (
-            <article key={p.id} className={`card printer ${p.online ? '' : 'offline'}`}>
+            <article
+              key={p.id}
+              className={`card printer ${p.online ? '' : 'offline'}${p.disabled ? ' disabled' : ''}`}
+            >
               <div className="printer-head">
                 <h2>{p.name}</h2>
-                <span className={`chip ${p.plateClear ? 'chip-good' : 'chip-warn'}`}>
-                  <i aria-hidden="true" />
-                  {p.plateClear ? 'Plate clear' : 'Plate not clear'}
-                </span>
+                {p.disabled ? (
+                  <span className="chip chip-neutral">
+                    <i aria-hidden="true" />
+                    Out of service
+                  </span>
+                ) : (
+                  <span className={`chip ${p.plateClear ? 'chip-good' : 'chip-warn'}`}>
+                    <i aria-hidden="true" />
+                    {p.plateClear ? 'Plate clear' : 'Plate not clear'}
+                  </span>
+                )}
               </div>
               <p>
                 <strong>{p.online ? (p.gcodeState ?? 'Unknown') : 'Offline'}</strong>
-                {p.paused && (
+                {p.paused && !p.disabled && (
                   <span className="chip chip-warn">
                     <i aria-hidden="true" />
                     New jobs paused
@@ -465,9 +725,11 @@ function Printers() {
                     Plate cleared
                   </button>
                 )}
-                <button onClick={() => command(p.paused ? 'resume' : 'pause', p.id)}>
-                  {p.paused ? 'Resume new jobs' : 'Pause new jobs'}
-                </button>
+                {!p.disabled && (
+                  <button onClick={() => command(p.paused ? 'resume' : 'pause', p.id)}>
+                    {p.paused ? 'Resume new jobs' : 'Pause new jobs'}
+                  </button>
+                )}
                 {p.armEnabled && p.awaitingConfirm && (
                   <button
                     className="primary"
@@ -483,10 +745,58 @@ function Printers() {
                   </button>
                 )}
               </div>
+              <div className="actions printer-admin">
+                {p.disabled ? (
+                  <button className="small-button" onClick={() => command('enable', p.id)}>
+                    Turn back on
+                  </button>
+                ) : (
+                  <button
+                    className="small-button"
+                    onClick={() =>
+                      command(
+                        'disable',
+                        p.id,
+                        `Take ${p.name} out of service? It gets no new prints and no offline alerts until you turn it back on. A print already running carries on.`
+                      )
+                    }
+                  >
+                    Turn off
+                  </button>
+                )}
+                {p.disabled && p.removable && (
+                  <button
+                    className="small-button danger"
+                    onClick={() =>
+                      command(
+                        'remove_printer',
+                        p.id,
+                        `Remove ${p.name} from the farm? You can add it again later.`
+                      )
+                    }
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
             </article>
           );
         })}
-        {!printers.length && <p className="empty-line">No printers reported yet.</p>}
+        {adds.map((c) => (
+          <article key={c.id} className="card printer adding">
+            <div className="printer-head">
+              <h2>{c.payload?.name ?? c.printerId}</h2>
+              <span className="chip chip-info">
+                <i aria-hidden="true" />
+                Adding
+              </span>
+            </div>
+            <p className="muted small">Waiting for the farm computer to connect to it…</p>
+          </article>
+        ))}
+        {!printers.length && !adds.length && (
+          <p className="empty-line">No printers reported yet.</p>
+        )}
       </div>
       {data.recent.length > 0 && (
         <details>
@@ -503,6 +813,296 @@ function Printers() {
         </details>
       )}
     </div>
+  );
+}
+
+/**
+ * Add a printer to the farm, one step at a time, so anyone can do it (BUILD_SPEC 12.12,
+ * 12.13). The details go to the farm computer; the access code is never shown again.
+ */
+// TODO(verify): the P1S screen menu names below (VERIFY.md "Add-printer guide").
+const ADD_STEPS = ['Get the printer ready', 'Copy three details', 'Name it', 'Check and add'];
+const IP_RE = /^[A-Za-z0-9.-]+$/;
+const SERIAL_RE = /^[A-Za-z0-9]{6,32}$/;
+
+function AddPrinter({ onClose, onAdded }: { onClose: () => void; onAdded: () => void }) {
+  const [form, setForm] = useState({
+    name: '',
+    host: '',
+    serial: '',
+    accessCode: '',
+    useAms: false,
+    armEnabled: false,
+    driver: 'bambu' as 'bambu' | 'sim',
+  });
+  const [step, setStep] = useState(0);
+  const [ready, setReady] = useState([false, false, false, false]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) =>
+    setForm({ ...form, [k]: v });
+  const sim = form.driver === 'sim';
+
+  // What still stops each step, in plain words; empty = the step is done.
+  const problems = [
+    sim || ready.every(Boolean) ? [] : ['Tick each item once it is done.'],
+    [
+      ...(IP_RE.test(form.host) ? [] : ['Type the IP address, e.g. 192.168.1.50.']),
+      ...(SERIAL_RE.test(form.serial)
+        ? []
+        : ['The serial number is 6–32 letters and numbers, no spaces.']),
+      ...(form.accessCode.length >= 4 && form.accessCode.length <= 32
+        ? []
+        : ['Type the access code exactly as the printer shows it.']),
+    ],
+    form.name.trim() ? [] : ['Give the printer a name.'],
+    [],
+  ];
+  const go = (to: number) => {
+    setError('');
+    setStep(to);
+  };
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (step < ADD_STEPS.length - 1) {
+      if (!problems[step]!.length) go(step + 1);
+      return;
+    }
+    setError('');
+    setBusy(true);
+    try {
+      await api('/api/demo/printers', { body: { ...form, name: form.name.trim() } });
+      onAdded();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const tick = (i: number, label: ReactNode, detail?: ReactNode) => (
+    <li>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={ready[i]}
+          onChange={(e) => setReady(ready.map((r, k) => (k === i ? e.target.checked : r)))}
+        />
+        <span>
+          {label}
+          {detail && <span className="field-hint">{detail}</span>}
+        </span>
+      </label>
+    </li>
+  );
+
+  return (
+    <form className="card add-printer" onSubmit={submit}>
+      <div className="section-head">
+        <h2>Add a printer</h2>
+        <button type="button" className="ghost" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+      <ol className="stepper" aria-label="Steps">
+        {ADD_STEPS.map((label, i) => (
+          <li
+            key={label}
+            className={i === step ? 'current' : i < step ? 'done' : undefined}
+            aria-current={i === step ? 'step' : undefined}
+          >
+            <button type="button" disabled={i > step} onClick={() => go(i)}>
+              <span className="num">{i < step ? '✓' : i + 1}</span>
+              <span className="label">{label}</span>
+            </button>
+          </li>
+        ))}
+      </ol>
+
+      {step === 0 && (
+        <div className="step-body">
+          <p>Do these at the printer, using its touch screen. It takes about five minutes.</p>
+          {sim ? (
+            <Notice tone="info">
+              A simulated printer needs nothing at a real printer. Go to the next step.
+            </Notice>
+          ) : (
+            <ol className="step-list">
+              {tick(
+                0,
+                'Plug it in, turn it on and connect it to the lab Wi-Fi.',
+                'The same network as the farm computer. Ask whoever runs the lab router to give it a fixed IP address, so it keeps the same one.'
+              )}
+              {tick(
+                1,
+                'Turn on LAN Only Mode and Developer Mode.',
+                'Settings → Network on the printer. The farm talks to the printer directly, never through the cloud.'
+              )}
+              {tick(
+                2,
+                'Put a microSD card in the slot on the front.',
+                'The printer stores the print file there.'
+              )}
+              {tick(
+                3,
+                'Load filament and check the build plate is empty and clean.',
+                'Nothing prints until a demo confirms the plate is clear, at the end.'
+              )}
+            </ol>
+          )}
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={sim}
+              onChange={(e) => set('driver', e.target.checked ? 'sim' : 'bambu')}
+            />
+            <span>
+              This is a simulated printer, for testing the farm without hardware
+              <span className="field-hint">Leave this off for a real Bambu Lab P1S.</span>
+            </span>
+          </label>
+        </div>
+      )}
+
+      {step === 1 && (
+        <div className="step-body">
+          <p>Copy these from the printer screen exactly as shown.</p>
+          <div className="settings-grid">
+            <Field
+              label="IP address"
+              hint={
+                sim
+                  ? 'Any address will do for a simulated printer.'
+                  : 'Settings → Network, e.g. 192.168.1.50.'
+              }
+            >
+              <input
+                value={form.host}
+                onChange={(e) => set('host', e.target.value.trim())}
+                placeholder="192.168.1.50"
+                inputMode="decimal"
+                autoFocus
+              />
+            </Field>
+            <Field label="Serial number" hint="Settings → Device. Letters and numbers only.">
+              <input
+                value={form.serial}
+                onChange={(e) => set('serial', e.target.value.trim().toUpperCase())}
+                placeholder="01S00A000000000"
+              />
+            </Field>
+            <Field
+              label="LAN access code"
+              hint="Settings → Network, next to LAN Only Mode. Sent to the farm computer only and never shown again."
+            >
+              <input
+                type="password"
+                autoComplete="off"
+                value={form.accessCode}
+                onChange={(e) => set('accessCode', e.target.value.trim())}
+              />
+            </Field>
+          </div>
+        </div>
+      )}
+
+      {step === 2 && (
+        <div className="step-body">
+          <div className="settings-grid">
+            <Field label="Name" hint="Shown to demos and on the TV. Write it on the printer too.">
+              <input
+                value={form.name}
+                onChange={(e) => set('name', e.target.value)}
+                maxLength={40}
+                placeholder="P1S 4"
+                autoFocus
+              />
+            </Field>
+          </div>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={form.useAms}
+              onChange={(e) => set('useAms', e.target.checked)}
+            />
+            <span>
+              It has an AMS feeding the filament
+              <span className="field-hint">The box on top that holds four spools.</span>
+            </span>
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={form.armEnabled}
+              onChange={(e) => set('armEnabled', e.target.checked)}
+            />
+            <span>
+              The arm clears this printer
+              <span className="field-hint">
+                Only once the arm has been calibrated for it. If unsure, leave it off: a demo clears
+                the plate.
+              </span>
+            </span>
+          </label>
+        </div>
+      )}
+
+      {step === 3 && (
+        <div className="step-body">
+          <dl className="add-summary">
+            <dt>Name</dt>
+            <dd>{form.name.trim()}</dd>
+            <dt>Type</dt>
+            <dd>{sim ? 'Simulated (testing only)' : 'Bambu Lab P1S'}</dd>
+            <dt>IP address</dt>
+            <dd>{form.host}</dd>
+            <dt>Serial number</dt>
+            <dd>{form.serial}</dd>
+            <dt>Access code</dt>
+            <dd>{'•'.repeat(form.accessCode.length)}</dd>
+            <dt>AMS</dt>
+            <dd>{form.useAms ? 'Yes' : 'No'}</dd>
+            <dt>Cleared by</dt>
+            <dd>{form.armEnabled ? 'The arm' : 'A demo'}</dd>
+          </dl>
+          <h3>What happens next</h3>
+          <ol className="next-list">
+            <li>
+              It shows on this page as “Adding…”, then as a printer card within a few seconds.
+            </li>
+            <li>
+              It starts as <strong>Plate not clear</strong>. Check the plate is empty, then press{' '}
+              <strong>Plate cleared</strong> on its card.
+            </li>
+            <li>Approve a small test print and watch the first layers before students use it.</li>
+            <li>
+              If it doesn’t connect, the reason shows here. Most often the IP address or access code
+              was typed wrong: remove it and add it again.
+            </li>
+          </ol>
+        </div>
+      )}
+
+      {problems[step]!.length > 0 && (
+        <ul className="step-problems">
+          {problems[step]!.map((p) => (
+            <li key={p}>{p}</li>
+          ))}
+        </ul>
+      )}
+      {error && <Notice tone="bad">{error}</Notice>}
+      <div className="actions">
+        {step > 0 && (
+          <button type="button" onClick={() => go(step - 1)}>
+            Back
+          </button>
+        )}
+        <button className="primary" disabled={busy || problems[step]!.length > 0}>
+          {step < ADD_STEPS.length - 1 ? 'Next' : busy ? 'Adding…' : 'Add printer'}
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -553,6 +1153,10 @@ function AllJobs() {
   const [jobs, setJobs] = useState<DemoJobView[] | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [options, setOptions] = useState<PrintOptions | null>(null);
+  useEffect(() => {
+    api<PrintOptions>('/api/print-options').then(setOptions, () => undefined);
+  }, []);
   const query = new URLSearchParams({
     ...(state ? { state } : {}),
     ...(team ? { team } : {}),
@@ -616,6 +1220,11 @@ function AllJobs() {
                 onToggle={() => setOpen(open === j.id ? null : j.id)}
                 onCancel={() => cancel(j)}
                 onRequeue={() => requeue(j)}
+                fix={
+                  options && j.recheckable ? (
+                    <FixSettings job={j} options={options} onDone={load} />
+                  ) : null
+                }
               />
             ))}
           </tbody>
@@ -631,12 +1240,14 @@ function JobRow({
   onToggle,
   onCancel,
   onRequeue,
+  fix,
 }: {
   job: DemoJobView;
   open: boolean;
   onToggle: () => void;
   onCancel: () => void;
   onRequeue: () => void;
+  fix: ReactNode;
 }) {
   return (
     <>
@@ -654,6 +1265,7 @@ function JobRow({
           <td colSpan={5}>
             <Timeline history={job.history.map((h) => ({ ...h, by: h.by }))} />
             {job.failureReason && <Notice tone="bad">{job.failureReason}</Notice>}
+            {fix}
             <div className="actions">
               {job.requeueable && (
                 <button className="primary" onClick={onRequeue}>

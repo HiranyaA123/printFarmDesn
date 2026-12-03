@@ -40,6 +40,7 @@ export const JOB_EVENTS = [
   'plate_cleared', // a demo removed the part and pressed "Plate cleared"
   'collected', // the team collected the part
   'requeue', // a demo put a failed job back in the queue (BUILD_SPEC 12.4)
+  'recheck', // a demo changed the print settings; check again (BUILD_SPEC 12.12)
 ] as const;
 export type JobEvent = (typeof JOB_EVENTS)[number];
 
@@ -51,10 +52,15 @@ const TRANSITIONS: Readonly<Record<JobState, Readonly<Partial<Record<JobEvent, J
     check_passed: 'awaiting_approval',
     cancel: 'cancelled',
   },
-  needs_changes: {},
-  awaiting_approval: { approve: 'queued', reject: 'rejected', cancel: 'cancelled' },
+  needs_changes: { recheck: 'uploaded' },
+  awaiting_approval: {
+    approve: 'queued',
+    reject: 'rejected',
+    cancel: 'cancelled',
+    recheck: 'uploaded',
+  },
   rejected: {},
-  queued: { dispatch_started: 'dispatching', cancel: 'cancelled' },
+  queued: { dispatch_started: 'dispatching', cancel: 'cancelled', recheck: 'uploaded' },
   dispatching: { print_started: 'printing', dispatch_failed: 'failed' },
   printing: { print_finished: 'cooling', print_failed: 'failed' },
   cooling: { arm_cycle_started: 'clearing', manual_removal_required: 'needs_demo' },
@@ -62,12 +68,12 @@ const TRANSITIONS: Readonly<Record<JobState, Readonly<Partial<Record<JobEvent, J
   needs_demo: { plate_cleared: 'ready' },
   ready: { collected: 'collected' },
   collected: {},
-  failed: { requeue: 'queued' },
+  failed: { requeue: 'queued', recheck: 'uploaded' },
   cancelled: {},
 };
 
 /** Events only a demo can send to a finished job; the job still counts as finished for the team. */
-const DEMO_REOPEN_EVENTS: readonly JobEvent[] = ['requeue'];
+const DEMO_REOPEN_EVENTS: readonly JobEvent[] = ['requeue', 'recheck'];
 
 export class IllegalTransitionError extends Error {
   readonly state: JobState;

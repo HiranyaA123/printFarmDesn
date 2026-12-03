@@ -173,6 +173,8 @@ const printers: Sim[] = ['p1', 'p2'].map((id, i) => ({
   plateClearSetBy: 'demo:setup',
   plateClearSetAt: new Date().toISOString(),
   paused: false,
+  disabled: false,
+  removable: false,
   armEnabled: false,
   jobId: null,
   startedAt: 0,

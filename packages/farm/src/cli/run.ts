@@ -42,24 +42,19 @@ export async function loadFarm(configDir: string): Promise<FarmContext> {
   return { config, rules, log: createLogger('farm', { level: process.env.LOG_LEVEL ?? 'info' }) };
 }
 
-export function makeDrivers({ config, log }: FarmContext): Map<string, PrinterDriver> {
-  return new Map(
-    config.printers.map((p) => [
-      p.id,
-      p.driver === 'sim'
-        ? new SimPrinterDriver(p.id, {
-            autoTick: true,
-            printSeconds: config.dispatch.simPrintSeconds,
-          })
-        : new BambuDriver({
-            id: p.id,
-            host: p.host,
-            serial: p.serial,
-            accessCode: p.accessCode,
-            log,
-          }),
-    ])
-  );
+type DriverSpec = Pick<
+  FarmConfig['printers'][number],
+  'id' | 'host' | 'serial' | 'accessCode' | 'driver'
+>;
+
+export function driverFor(p: DriverSpec, { config, log }: FarmContext): PrinterDriver {
+  return p.driver === 'sim'
+    ? new SimPrinterDriver(p.id, { autoTick: true, printSeconds: config.dispatch.simPrintSeconds })
+    : new BambuDriver({ id: p.id, host: p.host, serial: p.serial, accessCode: p.accessCode, log });
+}
+
+export function makeDrivers(ctx: FarmContext): Map<string, PrinterDriver> {
+  return new Map(ctx.config.printers.map((p) => [p.id, driverFor(p, ctx)]));
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -73,9 +68,12 @@ export async function runFarm(ctx: FarmContext, ai: AiProvider | null) {
   const portal = new PortalClient(config.portal.baseUrl, config.portal.farmToken);
   const slicer = new OrcaSlicer(config.slicer);
   const drivers = makeDrivers(ctx);
+  const store = new FarmStore(path.join(data, 'farm.sqlite'));
+  // Printers a demo added from the portal; farm.yaml wins if an id is in both.
+  const added = store.addedPrinters().filter((p) => !drivers.has(p.id));
+  for (const p of added) drivers.set(p.id, driverFor(p, ctx));
   for (const d of drivers.values()) await d.connect();
   await sleep(5000); // let printers report their state before deciding anything
-  const store = new FarmStore(path.join(data, 'farm.sqlite'));
   // The arm (MATLAB) connects to this bridge on localhost (BUILD_SPEC 6.5).
   const bridge = new ArmBridge({
     log,
@@ -95,13 +93,23 @@ export async function runFarm(ctx: FarmContext, ai: AiProvider | null) {
   });
   const dispatcher = new Dispatcher({
     portal,
-    printers: config.printers.map((p) => ({
-      id: p.id,
-      name: p.name,
-      armEnabled: p.armEnabled,
-      useAms: p.useAms,
-    })),
+    printers: [
+      ...config.printers.map((p) => ({
+        id: p.id,
+        name: p.name,
+        armEnabled: p.armEnabled,
+        useAms: p.useAms,
+      })),
+      ...added.map((p) => ({
+        id: p.id,
+        name: p.name,
+        armEnabled: p.armEnabled,
+        useAms: p.useAms,
+        removable: true,
+      })),
+    ],
     drivers,
+    makeDriver: (p) => driverFor(p, ctx),
     store,
     rules,
     slicer,
@@ -145,6 +153,7 @@ export async function runFarm(ctx: FarmContext, ai: AiProvider | null) {
     supportPenaltySecondsPerGram: config.slicer.supportPenaltySecondsPerGram,
     log,
     ai,
+    concurrency: config.slicer.concurrency,
   });
   let stopping = false;
   const loop = async (name: string, step: () => Promise<unknown>) => {

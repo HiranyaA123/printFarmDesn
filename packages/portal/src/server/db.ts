@@ -3,7 +3,13 @@
 import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import type { CheckReport, JobEvent, JobState, PrintSettings } from '@print-farm/shared';
+import type {
+  CheckReport,
+  JobEvent,
+  JobState,
+  OrientationChoice,
+  PrintSettings,
+} from '@print-farm/shared';
 
 export const teams = sqliteTable('teams', {
   id: text('id').primaryKey(),
@@ -46,6 +52,8 @@ export const jobs = sqliteTable('jobs', {
   state: text('state').$type<JobState>().notNull(),
   previousJobId: text('previous_job_id'),
   printSettings: text('print_settings', { mode: 'json' }).$type<PrintSettings>(),
+  /** The face the team wants on the plate; null = the farm chooses (BUILD_SPEC 12.12). */
+  orientation: text('orientation', { mode: 'json' }).$type<OrientationChoice>(),
   checkReport: text('check_report', { mode: 'json' }).$type<CheckReport>(),
   chosenCandidateId: text('chosen_candidate_id'),
   demoDecision: text('demo_decision', { mode: 'json' }).$type<DemoDecision>(),
@@ -75,7 +83,16 @@ export const jobFiles = sqliteTable('job_files', {
   createdAt: text('created_at').notNull(),
 });
 
-export const COMMAND_TYPES = ['plate_cleared', 'pause', 'resume', 'confirm_clear'] as const;
+export const COMMAND_TYPES = [
+  'plate_cleared',
+  'pause',
+  'resume',
+  'confirm_clear',
+  'disable', // out of service (BUILD_SPEC 12.12)
+  'enable',
+  'add_printer', // payload: NewPrinter; the access code is scrubbed once the farm has it
+  'remove_printer', // only printers added from the portal
+] as const;
 export type CommandType = (typeof COMMAND_TYPES)[number];
 export const commands = sqliteTable('commands', {
   id: text('id').primaryKey(),
@@ -86,6 +103,7 @@ export const commands = sqliteTable('commands', {
   ackedAt: text('acked_at'),
   ok: integer('ok', { mode: 'boolean' }),
   message: text('message'),
+  payload: text('payload', { mode: 'json' }).$type<Record<string, unknown>>(),
 });
 
 export const farmStatus = sqliteTable('farm_status', {
@@ -131,6 +149,9 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE jobs ADD COLUMN print_settings TEXT;`,
   // 3: team updates feed instead of emails (BUILD_SPEC 12.3); contact_email is no longer used
   `ALTER TABLE teams ADD COLUMN updates_seen_at TEXT;`,
+  // 4: team-picked orientation; details for add-printer commands (BUILD_SPEC 12.12)
+  `ALTER TABLE jobs ADD COLUMN orientation TEXT;
+   ALTER TABLE commands ADD COLUMN payload TEXT;`,
 ];
 
 export type PortalDb = BetterSQLite3Database & { $client: Database.Database };

@@ -183,6 +183,13 @@ export function orientationCandidates(
   return out;
 }
 
+/** The rotation that puts the team's picked face (outward normal `down`) on the plate. */
+export function pickedRotation(down: Vec3): Matrix3 {
+  const length = norm(down);
+  if (!(length > 1e-9)) throw new Error('The picked face has no direction.');
+  return rotationBetween(scale(down, 1 / length), [0, 0, -1]);
+}
+
 /** Rotate every vertex and write a binary STL (normals left zero; slicers recompute them). */
 export function writeRotatedStl(mesh: Mesh, m: Matrix3): Uint8Array {
   const bytes = new Uint8Array(84 + mesh.triangles * 50);

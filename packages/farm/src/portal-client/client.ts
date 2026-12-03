@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import {
   checkReportSchema,
+  orientationChoiceSchema,
   printSettingsSchema,
   type CheckReport,
   type JobEvent,
@@ -18,6 +19,7 @@ const workSchema = z.object({
       studentNote: z.string(),
       files: z.array(z.string()),
       printSettings: printSettingsSchema.nullable().optional(),
+      orientation: orientationChoiceSchema.nullable().optional(),
     })
   ),
   queued: z.array(
@@ -29,6 +31,7 @@ const workSchema = z.object({
       chosenCandidateId: z.string().nullable(),
       checkReport: checkReportSchema.nullable(),
       printSettings: printSettingsSchema.nullable().optional(),
+      orientation: orientationChoiceSchema.nullable().optional(),
       files: z.array(z.string()).default([]),
     })
   ),
@@ -42,6 +45,7 @@ const workSchema = z.object({
       printerId: z.string(),
       by: z.string(),
       createdAt: z.string(),
+      payload: z.unknown().optional(), // add_printer details; validated by the dispatcher
     })
   ),
 });
@@ -132,7 +136,11 @@ export class PortalClient {
   }
 
   /** Printer and arm snapshot for the demo printers page. */
-  async status(snapshot: { printers: PrinterRecord[]; arm: unknown }) {
+  async status(snapshot: {
+    printers: PrinterRecord[];
+    arm: unknown;
+    heldJobs?: Array<{ number: number; failures: number; error: string }>;
+  }) {
     await this.#fetch('/api/farm/status', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

@@ -155,4 +155,40 @@ describe('demo alerts', () => {
         .statusCode
     ).toBe(401); // teams can't see them
   });
+
+  it('warns when the nightly backup failed or is late (BUILD_SPEC 12.13)', async () => {
+    const { demoLogin } = await import('./helpers.ts');
+    p = await makePortal();
+    const demo = await demoLogin(p);
+    const text = async () =>
+      (
+        JSON.parse(
+          (
+            await p!.app.inject({
+              method: 'GET',
+              url: '/api/demo/alerts',
+              headers: { cookie: demo },
+            })
+          ).body
+        ) as Array<{ message: string }>
+      )
+        .map((a) => a.message)
+        .join(' ');
+    expect(await text()).not.toMatch(/backup/i); // no backup has run on this computer
+    const status = (o: object) =>
+      writeFile(path.join(p!.dir, 'backup-status.json'), JSON.stringify(o));
+    await status({ at: '2026-11-28T00:00:00.000Z', ok: true, mirror: true, message: 'fine' });
+    expect(await text()).not.toMatch(/backup/i);
+    await status({
+      at: '2026-11-28T00:00:00.000Z',
+      ok: false,
+      mirror: true,
+      message: 'the copy to E:\farm failed (the drive is not connected)',
+    });
+    expect(await text()).toMatch(/last backup had a problem: the copy to E:\farm failed/);
+    await status({ at: '2026-11-26T00:00:00.000Z', ok: true, mirror: false, message: 'fine' });
+    expect(await text()).toMatch(/No backup since/);
+    await writeFile(path.join(p!.dir, 'backup-status.json'), '{oops');
+    expect(await text()).toMatch(/unreadable status/);
+  });
 });

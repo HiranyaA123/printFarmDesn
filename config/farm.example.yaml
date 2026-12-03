@@ -12,7 +12,7 @@ slicer:
     process: ./config/profiles/process.json
     filament: ./config/profiles/filament.json
   timeoutSeconds: 300
-  concurrency: 1
+  concurrency: 2 # checks at the same time (1-4); the plate slicer runs alongside. PLACEHOLDER: tune on the mini PC
   lowPriority: true
   orientationCandidates: 4 # auto + up to 3 flat-face orientations
   minFaceAreaMm2: 25 # PLACEHOLDER: smallest flat face worth trying as the base
@@ -59,3 +59,11 @@ tv:
 paths:
   data: ./data/farm
   runtime: ./runtime
+
+# Nightly backups (npm start, 02:00): BUILD_SPEC 12.13, RUNBOOK "Backups".
+backup:
+  keep: 14 # nightly database copies kept; job files are stored once in backups/jobs
+  # A second copy on another disk, so one dead disk loses nothing: a USB drive
+  # (E:\farm-backups), a network share or a synced folder. Printer access codes are
+  # blanked in it. null = no second copy.
+  mirror: null

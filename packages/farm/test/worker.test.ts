@@ -13,7 +13,7 @@ import {
   type Portal,
 } from '../../portal/test/helpers.ts';
 import { PortalClient } from '../src/portal-client/client.ts';
-import { CheckWorker } from '../src/pipeline/worker.ts';
+import { CheckWorker, eachLimited } from '../src/pipeline/worker.ts';
 import type { Slicer } from '../src/slicer/runner.ts';
 import type { AiProvider } from '../src/ai/ai.ts';
 import { binaryStl, box } from '../../../tools/make-fixtures.ts';
@@ -52,9 +52,10 @@ afterEach(async () => {
   await rm(runtime, { recursive: true, force: true });
 });
 
-const worker = (slicer: Slicer, ai: AiProvider | null = null) =>
+const worker = (slicer: Slicer, ai: AiProvider | null = null, concurrency = 1) =>
   new CheckWorker({
     ai,
+    concurrency,
     portal: new PortalClient(base, FARM_TOKEN),
     slicer,
     rules,
@@ -119,6 +120,43 @@ describe('check worker', () => {
     const job = await teamJob(cookie, id);
     expect(job.state).toBe('needs_changes');
     expect(job.check.rules[0].fix).toMatch(/not your fault/);
+  });
+
+  it('checks up to slicer.concurrency jobs at once, never more (BUILD_SPEC 12.13)', async () => {
+    const cookie = await setupTeam(portal);
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++)
+      ids.push(JSON.parse((await upload(portal, cookie, [fixtureSettings], cube())).body).id);
+    let running = 0;
+    let most = 0;
+    const slowSlicer: Slicer = {
+      slice: async (input, opts) => {
+        running++;
+        most = Math.max(most, running);
+        await new Promise((r) => setTimeout(r, 15));
+        running--;
+        return goodSlicer.slice(input, opts);
+      },
+    };
+    expect(await worker(slowSlicer, null, 2).runOnce()).toBe(5);
+    expect(most).toBe(2);
+    for (const id of ids) expect((await teamJob(cookie, id)).state).toBe('awaiting_approval');
+  });
+
+  it('eachLimited keeps order of start and the limit', async () => {
+    const started: number[] = [];
+    let running = 0;
+    let most = 0;
+    await eachLimited([1, 2, 3, 4, 5, 6, 7], 3, async (n) => {
+      started.push(n);
+      running++;
+      most = Math.max(most, running);
+      await new Promise((r) => setTimeout(r, (8 - n) * 2));
+      running--;
+    });
+    expect(started).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(most).toBe(3);
+    await eachLimited([], 3, async () => undefined); // nothing to do is fine
   });
 
   it('skips a job cancelled before the farm reached it and carries on', async () => {

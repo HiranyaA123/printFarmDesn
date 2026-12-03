@@ -106,6 +106,14 @@ export const farmConfigSchema = z
       pollSeconds: positive.default(5),
     }),
     slicer: slicerConfigSchema,
+    /** Read by the supervisor (tools/supervisor.ts); BUILD_SPEC 12.13. */
+    backup: z
+      .object({
+        keep: z.number().int().min(1).max(365).default(14),
+        /** Second copy on another disk, share or synced folder; null = none. */
+        mirror: z.string().min(1).nullable().default(null),
+      })
+      .default({ keep: 14, mirror: null }),
     ai: z.object({
       enabled: z.boolean().default(false),
       provider: z.enum(['anthropic', 'mock']).default('anthropic'),

@@ -11,6 +11,8 @@ Everything here is a guess, a placeholder or an unconfirmed protocol detail. Eac
 - [x] **Student notifications:** decided 2026-11-30: no emails. Teams see a "What's new" panel when they sign in (BUILD_SPEC 12.11).
 - [ ] **Rule limits** from the course convenor: `maxHeightMm` (must stay below the bed park clearance), `maxPrintMinutes`, `maxFilamentG`, `maxSupportShare`.
 - [ ] **AI check approval** from UNSW before `ai.enabled` is turned on.
+- [ ] **UNSW logo** in the website header (BUILD_SPEC 12.13): check with the course convenor or UNSW Brand that a course tool may show it, then put the official file in `packages/portal/src/web/public/brand/` (RUNBOOK "Branding"). Until then the header shows plain text.
+- [ ] **Backup second copy** (`backup.mirror`): pick where it goes (USB drive, network share, or a staff-only OneDrive folder), set it, and after the first night check `runtime/logs/supervisor.log` and that a restore from it works (RUNBOOK "Restore from a backup").
 
 ## Slicer and printers
 
@@ -19,6 +21,7 @@ Everything here is a guess, a placeholder or an unconfirmed protocol detail. Eac
 - [x] **Lab slicer profiles.** Imported on 2026-11-28 from `lab-p1s.3mf` with `npm run farm -- import-profiles`: Bambu Lab P1S 0.4 nozzle, 0.20mm Standard @BBL X1C, Bambu PLA Basic. A test part checks fine with them. (OrcaSlicer 2.5.x keeps Bambu presets in packed `.opc` files the command line can't read, which is why the profiles come from a saved project.) To change them, save a new project and import it again.
 - [ ] **End G-code that parks the bed** at a fixed height for the arm: not in the imported profile yet. It goes in the printer profile's machine end G-code once the arm's reach to the plate is known.
 - [ ] Compare `npm run farm -- check <part>.stl` with the OrcaSlicer app for one real part: print time and grams should be close (M1 acceptance).
+- [ ] `concurrency` (slicer): checks run at the same time, now 2 (BUILD_SPEC 12.13). On the mini PC, time a deadline-sized batch with `npm run load-test -- --slice <part>.stl`; use about one check per two CPU cores, and lower it if printing or the website slow down while checks run.
 - [ ] `supportPenaltySecondsPerGram`: the k in score = time + k × support grams. Tune on real parts.
 - [ ] `minFaceAreaMm2`: smallest flat face (mm²) tried as a base for an orientation candidate. Tune on real parts so tiny facets aren't tried.
 - [ ] Support feature labels: `;TYPE:Support` and `;TYPE:Support interface` are confirmed in OrcaSlicer 2.5.2 output with normal supports. Tree supports (`tree(auto)`) also use `;TYPE:Support` in 2.5.2 (checked).
@@ -27,6 +30,7 @@ Everything here is a guess, a placeholder or an unconfirmed protocol detail. Eac
 - [ ] `coolBedC`: bed temperature at which parts release and the arm may start. Measure in Phase 0.
 - [ ] `exclusions`: the P1S front-left no-print zone (18 × 28 mm was used by the old site). Check against the P1S machine profile's excluded area in OrcaSlicer / Bambu Studio.
 - [x] OrcaSlicer CLI flags in BUILD_SPEC 6.1 work on 2.5.2: `--datadir`, `--load-settings "a;b"`, `--load-filaments`, `--orient 0|1`, `--arrange 1`, `--ensure-on-bed`, `--slice 0`, `--export-3mf`. `--help` prints nothing on Windows; errors appear on stdout. Output keys `prediction` (s) and `weight` (g) in `Metadata/slice_info.config`, `Metadata/plate_1.gcode`, `Metadata/plate_1.png` and `Metadata/plate_1.json` confirmed (fixture in `fixtures/gcode3mf/`). The layer-change G-code key is `layer_change_gcode`.
+- [ ] **Add-printer guide** (demo portal): the P1S screen menu names it gives (IP address and LAN access code under Settings → Network next to LAN Only Mode; Developer Mode there too; serial number under Settings → Device). Check on a real P1S with current firmware and fix the wording in `AddPrinter` (DemoApp.tsx).
 - [ ] Every Bambu LAN protocol detail in BUILD_SPEC 6.3 (MQTT topics, `gcode_state` values, FTPS upload, `project_file` URL form), on a real P1S in LAN-only Mode with Developer Mode on.
 
 ## Print settings teams can choose

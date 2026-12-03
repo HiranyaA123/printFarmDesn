@@ -6,6 +6,8 @@ import type { PrinterRecord } from '@print-farm/shared';
 import { startTv, tvSnapshot } from '../src/tv/server.ts';
 
 const printer = (o: Partial<PrinterRecord> = {}): PrinterRecord => ({
+  disabled: false,
+  removable: false,
   id: 'p1',
   name: 'P1S 1',
   online: true,
@@ -38,6 +40,7 @@ describe('TV dashboard', () => {
     expect(snap.activePrinter).toBe('p1');
     expect(Object.keys(snap.printers[0]!).sort()).toEqual([
       'bedTempC',
+      'disabled',
       'id',
       'name',
       'online',
@@ -60,7 +63,9 @@ describe('TV dashboard', () => {
     try {
       const a = app.server.address();
       const base = `127.0.0.1:${typeof a === 'object' && a ? a.port : 0}`;
-      expect(await (await fetch(`http://${base}/tv`)).text()).toMatch(/Print Farm · UNSW DESN1000/);
+      expect(await (await fetch(`http://${base}/tv`)).text()).toMatch(
+        /Print Farm · DESN1000 Morphing Wing/
+      );
       expect((await fetch(`http://${base}/frames/p1.png`)).headers.get('content-type')).toBe(
         'image/png'
       );
