@@ -63,6 +63,10 @@ Measure one P1S with the door off, cold, plate in place. These numbers feed the 
 - [ ] Force to lift a front corner of the plate 20 mm off the bed.
 - [ ] Force to push cooled PLA parts (below 30 °C) off the plate at their base: small, medium and large footprints. Over about 6 N means the arm needs the flexer to loosen the part first.
 - [ ] Bench layout: where the arm sits relative to each printer, the table heights, and where the ramp goes.
+- [ ] FarmLoop Stage 1 bender and bed clips (MakerWorld model 1776315) fit a P1S and the bed travels its full height without rubbing. Then find the bend distance and speed by test, starting small, with no Z skipping or plate scratches over 20 bends.
+- [ ] Gaps from the plate's left, right and back edges to the frame with the bed at about Z 180, and what is in them (lead screws, guide rods, heater cable): for the clearing bay walls (PLATE_CLEARING_PLAN.md section 3).
+- [ ] The front opening's bottom edge relative to the plate surface at Z 160, 180 and 200, then `clearing.parkZMm`: a bed height where the plate is above that edge, below every print (over Z 160) and above the bender.
+- [ ] Clearing bay fitted: on 10 test plates every part leaves by the front onto the ramp, none goes over or past a wall, and the bed never touches the walls.
 - [ ] The P1S accepts a slow Z move to the bottom of travel (Z 256) from end G-code, and the plate re-seats flat on its pins after a flex (20 times in a row).
 - [ ] The arm's reach figures in BUILD_SPEC 12.14 use the vendor torque ratings (STS3095 22.5 kg·cm rated, 95 stall; STS3215 12 V 10 rated, 30 stall) and the wrist zero at mid-range. Rerun the reach check after the wrist zero is re-recorded.
 

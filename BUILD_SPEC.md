@@ -631,5 +631,7 @@ These come from the project owner and **override the sections they mention**. Wh
   - pushing **front parts first**;
   - a bed park height chosen for the arm.
 - **P1S model:** Bambu publishes no P1S CAD. A simple model is built from measurements of a real printer, both in CAD and as a tested reach check (`npm run arm -- reach`).
+- **First try an existing design:** the bender and bed clips from FarmLoop Stage 1 (MakerWorld, 3D Farmers; Standard Digital File License, so the files stay out of this repository). The farm writes its own bend G-code instead of using their app. Our own spring-limited catch is designed only if that one fails.
+- **Parts leave only by the front:** a fixed **clearing bay** clamped to the frame in the bottom of the printer, with left, right and back walls about 3 mm from the plate edge and an open front onto the ramp lip. The bed parks inside it to be cleared (`clearing.parkZMm`, below any print). Walls can't go on the plate or the bed, because the toolhead would hit them. The pusher blade is plough-shaped, parts are pushed only toward the front, and the camera's clear check covers the bay walls.
 - **Toolhead pushing** (the printer pushes parts with its own toolhead) is kept as a fallback for low parts at the back only.
 - Numbers, steps and the measurement list: `PLATE_CLEARING_PLAN.md`. Everything unmeasured is in VERIFY.md.
