@@ -5,7 +5,7 @@ plate:
   partSpacingMm: 6 # PLACEHOLDER: room for brim/supports between neighbouring parts
   exclusions:
     - { xMm: 0, yMm: 0, wMm: 18, hMm: 28 } # TODO(verify) P1S front-left no-print zone
-  flexZone: # PLACEHOLDER: the automatic plate flexer is not designed yet (BUILD_SPEC 12.4)
+  flexZone: # PLACEHOLDER: passive catch peels this corner when the bed goes down (BUILD_SPEC 12.14)
     enabled: true
     corner: back-right # PLACEHOLDER
     widthMm: 80 # PLACEHOLDER

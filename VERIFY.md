@@ -42,12 +42,29 @@ Everything here is a guess, a placeholder or an unconfirmed protocol detail. Eac
 ## Plate layout
 
 - [ ] `partSpacingMm`: room between neighbouring parts for brim and supports. Check two parts at this spacing don't fuse their brims.
-- [ ] `flexZone`: the automatic plate flexer is still being designed. Once it is, set:
-  - `corner` – which corner of the plate it acts on (seen from the front of the printer).
+- [ ] `flexZone`: the flexer is a passive catch that peels one plate corner when the bed goes down past it (BUILD_SPEC 12.14, `PLATE_CLEARING_PLAN.md`). Once it is built and tested, set:
+  - `corner` – which corner of the plate it acts on (seen from the front of the printer). This is the corner where the plate overhangs the bed and the frame has room (measurements 5 and 6 below).
   - `widthMm`, `depthMm` – the size of the zone where only small parts may go.
   - `maxPartFootprintMm`, `maxPartHeightMm` – the biggest part allowed inside the zone.
   - Check: print a plate with a part at the size limit inside the zone and confirm the flexer releases it and the arm can push it.
   - Also confirm whether the flexer hardware itself covers any of the plate (if so, add it to `exclusions`).
+
+## Plate clearing: P1S measurements (BUILD_SPEC 12.14)
+
+Measure one P1S with the door off, cold, plate in place. These numbers feed the P1S model, the reach check and the catch design. How to measure each one: `PLATE_CLEARING_PLAN.md` section 4.
+
+- [ ] Front of the frame to the plate's front edge and back edge.
+- [ ] Front opening: width, height, and its bottom edge's height above the table.
+- [ ] Plate height above the table with the bed at the top and at the bottom of its travel.
+- [ ] Toolhead parked at the back: its lowest point above the plate at the clearing park height.
+- [ ] Where the plate overhangs the heated bed (front tab, corners), how far, and the gap under it.
+- [ ] Free space at each corner between the bed edge and the frame or walls, with the bed at the bottom.
+- [ ] Plate type and thickness.
+- [ ] Force to lift a front corner of the plate 20 mm off the bed.
+- [ ] Force to push cooled PLA parts (below 30 °C) off the plate at their base: small, medium and large footprints. Over about 6 N means the arm needs the flexer to loosen the part first.
+- [ ] Bench layout: where the arm sits relative to each printer, the table heights, and where the ramp goes.
+- [ ] The P1S accepts a slow Z move to the bottom of travel (Z 256) from end G-code, and the plate re-seats flat on its pins after a flex (20 times in a row).
+- [ ] The arm's reach figures in BUILD_SPEC 12.14 use the vendor torque ratings (STS3095 22.5 kg·cm rated, 95 stall; STS3215 12 V 10 rated, 30 stall) and the wrist zero at mid-range. Rerun the reach check after the wrist zero is re-recorded.
 
 ## Tear-away tags (`tag` in rules.yaml)
 
