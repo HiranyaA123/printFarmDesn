@@ -21,7 +21,7 @@ import {
 import { parseStl, type Mesh } from '../mesh/mesh.ts';
 import type { PortalClient, Work } from '../portal-client/client.ts';
 import { BUSY_STATES, READY_STATES, type PrinterDriver } from '../printers/driver.ts';
-import { attachPoint, planPlate, type PlatePart } from '../plates/planner.ts';
+import { attachPoint, planWholeJobs, type PlatePart } from '../plates/planner.ts';
 import { buildPlateStl, orientedMesh } from '../plates/build.ts';
 import type { Slicer } from '../slicer/runner.ts';
 import { readGcode3mf, unappliedSettings } from '../slicer/gcode3mf.ts';
@@ -427,12 +427,10 @@ export class Dispatcher {
         );
         const size = boundingBox(mesh.positions).size;
         meshes.set(job.id, mesh);
-        parts.push({
-          jobId: job.id,
-          teamId: job.teamId,
-          size,
-          attach: attachPoint(mesh, this.d.rules.tag.notchWidthMm),
-        });
+        const attach = attachPoint(mesh, this.d.rules.tag.notchWidthMm);
+        // Every copy is its own part with its own tag; they stay on one plate (12.15).
+        for (let c = 0; c < job.copies; c++)
+          parts.push({ jobId: job.id, teamId: job.teamId, size, attach });
       } catch (error) {
         this.d.log.error(
           { jobId: job.id, err: (error as Error).message },
@@ -445,7 +443,7 @@ export class Dispatcher {
         );
       }
     }
-    let layout = planPlate(parts, this.d.rules);
+    let layout = planWholeJobs(parts, this.d.rules);
     if (!layout.placements.length) {
       const left = group.filter((j) => meshes.has(j.id));
       if (left.length) this.#plateFailed(key, left, 'it did not fit on a plate');
@@ -492,19 +490,21 @@ export class Dispatcher {
       return;
     }
 
-    // Claim the jobs. One may have been cancelled meanwhile: drop it and re-slice.
+    // Claim the jobs (once each, however many copies). One may have been cancelled
+    // meanwhile: drop it and re-slice.
+    const plateJobs = [...new Set(layout.placements.map((p) => p.jobId))];
     const claimed: string[] = [];
-    for (const p of layout.placements)
+    for (const jobId of plateJobs)
       await this.d.portal
-        .event(p.jobId, 'dispatch_started', { printerId: printer.id, plateId })
-        .then(() => claimed.push(p.jobId))
+        .event(jobId, 'dispatch_started', { printerId: printer.id, plateId })
+        .then(() => claimed.push(jobId))
         .catch((e: Error) =>
-          this.d.log.warn({ jobId: p.jobId, err: e.message }, 'job could not be claimed')
+          this.d.log.warn({ jobId, err: e.message }, 'job could not be claimed')
         );
     if (!claimed.length) return;
     for (const id of claimed) this.held.delete(id);
     this.#groupLimit.delete(key);
-    if (claimed.length !== layout.placements.length) {
+    if (claimed.length !== plateJobs.length) {
       layout = {
         ...layout,
         placements: layout.placements.filter((p) => claimed.includes(p.jobId)),

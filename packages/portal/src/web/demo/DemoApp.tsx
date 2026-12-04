@@ -1,15 +1,29 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type { JobState, PrinterRecord } from '@print-farm/shared';
 import type { DemoJobView } from '../../server/jobs.ts';
+import type { TeamUsage } from '../../server/course.ts';
+import {
+  TIP_ICON_LABELS,
+  TIP_ICONS,
+  type CourseSettings,
+  type Deadline,
+  type Tip,
+  type TipIcon as TipIconName,
+} from '@print-farm/shared/course';
+import { TipIcon } from '../tip-icons.tsx';
 import { api, fileUrl } from '../api.ts';
 import { describeSettings } from '@print-farm/shared/settings-labels';
 import type { PrintSettings } from '@print-farm/shared/print-settings';
 import { SettingsPicker, type PrintOptions } from '../team/SettingsPicker.tsx';
 import {
   Field,
+  formatDay,
+  formatHours,
   formatMinutes,
   formatTime,
+  fromNow,
   Header,
+  loadCourse,
   Hero,
   Notice,
   STATE_LABEL,
@@ -110,8 +124,9 @@ const TABS = [
   ['printers', 'Printers'],
   ['shelf', 'Ready shelf'],
   ['jobs', 'All prints'],
-  ['teams', 'Teams'],
+  ['teams', 'Teams & usage'],
   ['activity', 'Activity'],
+  ['settings', 'Settings'],
 ] as const;
 
 function DemoHome({ name, onLogout }: { name: string; onLogout: () => void }) {
@@ -160,6 +175,7 @@ function DemoHome({ name, onLogout }: { name: string; onLogout: () => void }) {
       {tab === 'jobs' && <AllJobs />}
       {tab === 'teams' && <Teams />}
       {tab === 'activity' && <Activity />}
+      {tab === 'settings' && <Settings />}
     </main>
   );
 }
@@ -178,15 +194,47 @@ function Queue() {
   useEffect(() => {
     api<PrintOptions>('/api/print-options').then(setOptions, () => undefined);
   }, []);
-  if (error) return <Notice tone="bad">{error}</Notice>;
-  if (!jobs) return <p className="loading">Loading…</p>;
-  if (!jobs.length) return <p className="empty-line">Nothing waiting for approval.</p>;
+  const clean = jobs?.filter((j) => j.clean) ?? [];
+  const approveClean = async () => {
+    if (
+      !confirm(
+        `Approve ${clean.length} print${clean.length > 1 ? 's' : ''} with no warnings (#${clean.map((j) => j.number).join(', #')})?`
+      )
+    )
+      return;
+    try {
+      const r = await api<{ approved: number[]; skipped: number[] }>('/api/demo/approve-clean', {
+        body: { ids: clean.map((j) => j.id) },
+      });
+      if (r.skipped.length)
+        setError(
+          `Approved ${r.approved.length}. #${r.skipped.join(', #')} changed meanwhile; open them to check.`
+        );
+      load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  if (!jobs)
+    return error ? <Notice tone="bad">{error}</Notice> : <p className="loading">Loading…</p>;
   return (
     <div className="approvals">
-      <p className="muted small">
-        {jobs.length} waiting · oldest first · open a print to see its orientations, checks and
-        settings
-      </p>
+      <Outlook />
+      {error && <Notice tone="bad">{error}</Notice>}
+      {!jobs.length && <p className="empty-line">Nothing waiting for approval.</p>}
+      {jobs.length > 0 && (
+        <div className="approvals-head">
+          <p className="muted small">
+            {jobs.length} waiting · oldest first · open a print to see its orientations, checks and
+            settings
+          </p>
+          {clean.length > 0 && (
+            <button className="primary" onClick={approveClean}>
+              Approve {clean.length} with no warnings
+            </button>
+          )}
+        </div>
+      )}
       {jobs.map((j) => (
         <ApprovalCard
           key={j.id}
@@ -288,6 +336,7 @@ function ApprovalCard({
             </span>
           </span>
           <span className="approval-flags">
+            {job.copies > 1 && <Tag tone="info">{job.copies} copies</Tag>}
             {flags.length > 0 && <Tag tone="warn">AI flagged {flags.length}</Tag>}
             {settings?.supports === 'off' && <Tag tone="warn">No supports</Tag>}
             {job.orientation && <Tag tone="info">Team picked orientation</Tag>}
@@ -1107,42 +1156,61 @@ function AddPrinter({ onClose, onAdded }: { onClose: () => void; onAdded: () => 
 }
 
 // ---------- ready shelf ----------
+type ShelfJob = DemoJobView & { readyAt: string; overdue: boolean };
+
+/** Ready parts, oldest first; overdue ones stand out (BUILD_SPEC 12.15). */
 function Shelf() {
-  const [jobs, setJobs] = useState<DemoJobView[] | null>(null);
+  const [jobs, setJobs] = useState<ShelfJob[] | null>(null);
+  const [course, setCourse] = useState<CourseSettings | null>(null);
   const [error, setError] = useState('');
   const load = () =>
-    api<DemoJobView[]>('/api/demo/jobs?state=ready').then(setJobs, (e: Error) =>
-      setError(e.message)
-    );
+    api<ShelfJob[]>('/api/demo/shelf').then(setJobs, (e: Error) => setError(e.message));
   usePoll(load, 20_000);
+  useEffect(() => {
+    loadCourse().then(setCourse, () => undefined);
+  }, []);
   if (!jobs)
     return error ? <Notice tone="bad">{error}</Notice> : <p className="loading">Loading…</p>;
-  if (!jobs.length) return <p className="empty-line">The shelf is empty.</p>;
+  const overdue = jobs.filter((j) => j.overdue).length;
   return (
-    <ul className="shelf">
-      {jobs.map((j) => (
-        <li key={j.id} className="card">
-          <span className="team-code big">{j.teamId}</span>
-          <div>
-            <strong>
-              #{j.number} {j.title}
-            </strong>
-            <p className="muted small">Ready since {formatTime(j.updatedAt)}</p>
-          </div>
-          <button
-            className="primary"
-            onClick={() =>
-              api(`/api/demo/jobs/${j.id}/collected`, { body: {} }).then(load, (e: Error) =>
-                setError(e.message)
-              )
-            }
-          >
-            Collected
-          </button>
-        </li>
-      ))}
+    <>
+      <p className="muted small">
+        {course?.collection.location
+          ? `Teams are told to collect from: ${course.collection.location}.`
+          : 'Teams are not told where to collect yet: set it under Settings.'}{' '}
+        Collection window: {course?.collection.windowHours ?? 48} hours.
+        {overdue > 0 && ` ${overdue} overdue.`}
+      </p>
+      {!jobs.length && <p className="empty-line">The shelf is empty.</p>}
+      <ul className="shelf">
+        {jobs.map((j) => (
+          <li key={j.id} className={`card${j.overdue ? ' overdue' : ''}`}>
+            <span className="team-code big">{j.teamId}</span>
+            <div>
+              <strong>
+                #{j.number} {j.title}
+                {j.copies > 1 && ` × ${j.copies}`}
+              </strong>
+              <p className="muted small">
+                Ready since {formatTime(j.readyAt)} ({fromNow(j.readyAt)})
+              </p>
+              {j.overdue && <Tag tone="warn">Overdue</Tag>}
+            </div>
+            <button
+              className="primary"
+              onClick={() =>
+                api(`/api/demo/jobs/${j.id}/collected`, { body: {} }).then(load, (e: Error) =>
+                  setError(e.message)
+                )
+              }
+            >
+              Collected
+            </button>
+          </li>
+        ))}
+      </ul>
       {error && <Notice tone="bad">{error}</Notice>}
-    </ul>
+    </>
   );
 }
 
@@ -1289,16 +1357,32 @@ function JobRow({
 }
 
 // ---------- teams ----------
+type UsageKey = keyof TeamUsage;
+const USAGE_COLUMNS: Array<[UsageKey, string]> = [
+  ['teamId', 'Team'],
+  ['uploads', 'Uploads'],
+  ['inProgress', 'In progress'],
+  ['done', 'Done'],
+  ['parts', 'Parts'],
+  ['failed', 'Failed'],
+  ['rejected', 'Rejected'],
+  ['needsChanges', 'Needs changes'],
+  ['cancelled', 'Cancelled'],
+  ['plasticG', 'Plastic (g)'],
+  ['printHours', 'Print hours'],
+];
+
+/** Every team's prints and plastic, sortable, with a CSV for the course team (BUILD_SPEC 12.15). */
 function Teams() {
-  const [teams, setTeams] = useState<Array<{
-    id: string;
-    pinSetAt: string | null;
-    jobs: number;
-    completed: number;
-  }> | null>(null);
+  const [rows, setRows] = useState<TeamUsage[] | null>(null);
+  const [sort, setSort] = useState<{ key: UsageKey; desc: boolean }>({
+    key: 'teamId',
+    desc: false,
+  });
+  const [filter, setFilter] = useState('');
   const [error, setError] = useState('');
   const load = () =>
-    api<typeof teams>('/api/demo/teams').then(setTeams, (e: Error) => setError(e.message));
+    api<TeamUsage[]>('/api/demo/usage').then(setRows, (e: Error) => setError(e.message));
   usePoll(load, 60_000);
   const reset = async (id: string) => {
     if (
@@ -1311,26 +1395,84 @@ function Teams() {
       setError(e.message)
     );
   };
-  if (!teams)
+  if (!rows)
     return error ? <Notice tone="bad">{error}</Notice> : <p className="loading">Loading…</p>;
+  const shown = rows
+    .filter((r) => r.teamId.includes(filter.trim().toUpperCase()))
+    .sort((a, b) => {
+      const x = a[sort.key];
+      const y = b[sort.key];
+      const c =
+        typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y));
+      return sort.desc ? -c : c;
+    });
+  const total = (k: UsageKey) =>
+    Math.round(
+      rows.reduce((s, r) => s + (typeof r[k] === 'number' ? (r[k] as number) : 0), 0) * 10
+    ) / 10;
   return (
-    <div className="team-grid">
+    <section>
       {error && <Notice tone="bad">{error}</Notice>}
-      {teams.map((t) => (
-        <div key={t.id} className="card team-card">
-          <span className="team-code">{t.id}</span>
-          <span className="small muted">{t.pinSetAt ? 'PIN set' : 'No PIN yet'}</span>
-          <span className="small">
-            {t.jobs} prints · {t.completed} done
-          </span>
-          {t.pinSetAt && (
-            <button className="small-button" onClick={() => reset(t.id)}>
-              Reset PIN
-            </button>
-          )}
-        </div>
-      ))}
-    </div>
+      <div className="usage-head">
+        <Field label="Find a team">
+          <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="e.g. 4L" />
+        </Field>
+        <p className="muted small">
+          All teams: {total('done')} prints done, {total('parts')} parts, {total('plasticG')} g of
+          plastic, {total('printHours')} h of printing. Finished prints count once; the practice
+          team is left out.
+        </p>
+        <a className="button" href="/api/demo/usage.csv" download>
+          Download CSV
+        </a>
+      </div>
+      <div className="table-wrap">
+        <table className="usage">
+          <thead>
+            <tr>
+              {USAGE_COLUMNS.map(([k, label]) => (
+                <th
+                  key={k}
+                  aria-sort={sort.key === k ? (sort.desc ? 'descending' : 'ascending') : undefined}
+                >
+                  <button
+                    type="button"
+                    className="sort"
+                    onClick={() =>
+                      setSort({ key: k, desc: sort.key === k ? !sort.desc : k !== 'teamId' })
+                    }
+                  >
+                    {label}
+                    {sort.key === k ? (sort.desc ? ' ▼' : ' ▲') : ''}
+                  </button>
+                </th>
+              ))}
+              <th>PIN</th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((r) => (
+              <tr key={r.teamId}>
+                {USAGE_COLUMNS.map(([k]) => (
+                  <td key={k} className={k === 'teamId' ? 'team-code' : 'num'}>
+                    {String(r[k])}
+                  </td>
+                ))}
+                <td>
+                  {r.pinSet ? (
+                    <button className="small-button" onClick={() => reset(r.teamId)}>
+                      Reset PIN
+                    </button>
+                  ) : (
+                    <span className="muted small">Not set</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
 
@@ -1384,6 +1526,358 @@ function Alerts() {
           {a.message}
         </Notice>
       ))}
+    </div>
+  );
+}
+
+// ---------- deadline outlook (BUILD_SPEC 12.15) ----------
+type OutlookData = {
+  queued: number;
+  printingMinutes: number;
+  printers: number;
+  endsAt: string | null;
+  deadlines: Array<Deadline & { lateJobs: number }>;
+};
+
+/** How the print queue stands against the coming deadlines. */
+function Outlook() {
+  const [data, setData] = useState<OutlookData | null>(null);
+  usePoll(() => api<OutlookData>('/api/demo/outlook').then(setData, () => undefined), 60_000);
+  if (!data) return null;
+  return (
+    <section className="card outlook" aria-label="Queue and deadlines">
+      <p>
+        <strong>Print queue:</strong>{' '}
+        {data.queued
+          ? `${data.queued} approved print${data.queued > 1 ? 's' : ''}, about ${formatHours(data.printingMinutes)} of printing on ${data.printers} working printer${data.printers === 1 ? '' : 's'}${data.endsAt ? `; the last should be ready ${formatDay(data.endsAt)}` : ''}.`
+          : 'empty.'}
+      </p>
+      {data.deadlines.map((d) => (
+        <p key={d.id} className={d.lateJobs ? 'late' : undefined}>
+          <strong>{d.title}</strong> {formatDay(d.dueAt)} ({fromNow(d.dueAt)}):{' '}
+          {d.lateJobs
+            ? `${d.lateJobs} print${d.lateJobs > 1 ? 's' : ''} may not be ready in time. Turn on more printers, or tell the teams.`
+            : 'the queue should be done in time.'}
+        </p>
+      ))}
+      {!data.deadlines.length && (
+        <p className="muted small">No deadlines set. Add them under Settings.</p>
+      )}
+    </section>
+  );
+}
+
+// ---------- settings (BUILD_SPEC 12.15) ----------
+const newId = () => Math.random().toString(36).slice(2, 10);
+/** ISO time ↔ the value of a datetime-local input, in this computer's time zone. */
+const toLocalInput = (iso: string) => {
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+const fromLocalInput = (value: string) => {
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+};
+
+/** Things the course team changes during the term: collection, deadlines, tips, copies, practice. */
+function Settings() {
+  const [saved, setSaved] = useState<CourseSettings | null>(null);
+  const [draft, setDraft] = useState<CourseSettings | null>(null);
+  const [message, setMessage] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api<CourseSettings>('/api/demo/settings').then(
+      (c) => {
+        setSaved(c);
+        setDraft(c);
+      },
+      (e: Error) => setMessage({ tone: 'bad', text: e.message })
+    );
+  }, []);
+  if (!draft || !saved)
+    return message ? (
+      <Notice tone="bad">{message.text}</Notice>
+    ) : (
+      <p className="loading">Loading…</p>
+    );
+  const changed = JSON.stringify(draft) !== JSON.stringify(saved);
+  const set = (patch: Partial<CourseSettings>) => {
+    setMessage(null);
+    setDraft({ ...draft, ...patch });
+  };
+  const setDeadline = (i: number, patch: Partial<Deadline>) =>
+    set({ deadlines: draft.deadlines.map((d, k) => (k === i ? { ...d, ...patch } : d)) });
+  const setTip = (i: number, patch: Partial<Tip>) =>
+    set({ tips: draft.tips.map((t, k) => (k === i ? { ...t, ...patch } : t)) });
+  const moveTip = (i: number, by: number) => {
+    const tips = [...draft.tips];
+    const [t] = tips.splice(i, 1);
+    tips.splice(Math.max(0, Math.min(tips.length, i + by)), 0, t!);
+    set({ tips });
+  };
+  const save = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const body = {
+        ...draft,
+        deadlines: [...draft.deadlines].sort((a, b) => a.dueAt.localeCompare(b.dueAt)),
+      };
+      const c = await api<CourseSettings>('/api/demo/settings', { body });
+      setSaved(c);
+      setDraft(c);
+      await loadCourse(true).catch(() => undefined);
+      setMessage({
+        tone: 'good',
+        text: 'Saved. Teams see the changes the next time a page loads.',
+      });
+    } catch (e) {
+      setMessage({ tone: 'bad', text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const resetPractice = async () => {
+    if (
+      !confirm(
+        'Clear the practice team? Its PIN and every practice print are deleted, ready for the next lecture. Real teams are not touched.'
+      )
+    )
+      return;
+    try {
+      const r = await api<{ removed: number }>('/api/demo/practice/reset', { body: {} });
+      setMessage({
+        tone: 'good',
+        text: `Practice team cleared (${r.removed} print${r.removed === 1 ? '' : 's'} removed).`,
+      });
+    } catch (e) {
+      setMessage({ tone: 'bad', text: (e as Error).message });
+    }
+  };
+  return (
+    <div className="settings-page stack">
+      <section className="card stack">
+        <h2>Collecting parts</h2>
+        <Field
+          label="Where teams collect their parts"
+          hint="Shown to a team when its print is ready, e.g. “The shelf by the door of J17 G05”."
+        >
+          <textarea
+            rows={2}
+            maxLength={300}
+            value={draft.collection.location}
+            onChange={(e) => set({ collection: { ...draft.collection, location: e.target.value } })}
+          />
+        </Field>
+        <Field
+          label="Collect within (hours)"
+          hint="After this a part shows as overdue, and demos get an alert."
+        >
+          <input
+            type="number"
+            min={1}
+            max={336}
+            value={draft.collection.windowHours}
+            onChange={(e) =>
+              set({
+                collection: {
+                  ...draft.collection,
+                  windowHours: Math.max(1, Math.min(336, Math.round(Number(e.target.value) || 1))),
+                },
+              })
+            }
+          />
+        </Field>
+        <Field label="Anything else teams should know (optional)" hint="e.g. opening hours.">
+          <textarea
+            rows={2}
+            maxLength={500}
+            value={draft.collection.note}
+            onChange={(e) => set({ collection: { ...draft.collection, note: e.target.value } })}
+          />
+        </Field>
+      </section>
+
+      <section className="card stack">
+        <h2>Course deadlines</h2>
+        <p className="muted small">
+          Teams see the next one on their prints page and when uploading, and are warned when a
+          print may not be ready in time. Times are in this computer's time zone.
+        </p>
+        {draft.deadlines.map((d, i) => (
+          <div key={d.id} className="row-edit">
+            <Field label="Name">
+              <input
+                value={d.title}
+                maxLength={100}
+                onChange={(e) => setDeadline(i, { title: e.target.value })}
+                placeholder="e.g. Wing prototype due"
+              />
+            </Field>
+            <Field label="Due">
+              <input
+                type="datetime-local"
+                value={toLocalInput(d.dueAt)}
+                onChange={(e) => {
+                  const iso = fromLocalInput(e.target.value);
+                  if (iso) setDeadline(i, { dueAt: iso });
+                }}
+              />
+            </Field>
+            <button
+              type="button"
+              className="small-button"
+              onClick={() => set({ deadlines: draft.deadlines.filter((_, k) => k !== i) })}
+            >
+              Remove
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          onClick={() =>
+            set({
+              deadlines: [
+                ...draft.deadlines,
+                {
+                  id: newId(),
+                  title: '',
+                  dueAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+                },
+              ],
+            })
+          }
+        >
+          + Add a deadline
+        </button>
+      </section>
+
+      <section className="card stack">
+        <h2>Design tips</h2>
+        <p className="muted small">
+          Shown to teams under “Design tips” and linked from the upload page. Blank lines start a
+          new paragraph.
+        </p>
+        {draft.tips.map((t, i) => (
+          <div key={t.id} className="tip-edit stack">
+            <Field label={`Tip ${i + 1}`}>
+              <input
+                value={t.title}
+                maxLength={120}
+                onChange={(e) => setTip(i, { title: e.target.value })}
+              />
+            </Field>
+            <textarea
+              rows={3}
+              maxLength={4000}
+              value={t.body}
+              aria-label={`Tip ${i + 1} text`}
+              onChange={(e) => setTip(i, { body: e.target.value })}
+            />
+            <div className="tip-picture">
+              <TipIcon icon={t.icon} />
+              <Field label="Picture">
+                <select
+                  value={t.icon}
+                  onChange={(e) => setTip(i, { icon: e.target.value as TipIconName })}
+                >
+                  {TIP_ICONS.map((icon) => (
+                    <option key={icon} value={icon}>
+                      {TIP_ICON_LABELS[icon]}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+            <div className="row-actions">
+              <button
+                type="button"
+                className="small-button"
+                disabled={i === 0}
+                onClick={() => moveTip(i, -1)}
+              >
+                Move up
+              </button>
+              <button
+                type="button"
+                className="small-button"
+                disabled={i === draft.tips.length - 1}
+                onClick={() => moveTip(i, 1)}
+              >
+                Move down
+              </button>
+              <button
+                type="button"
+                className="small-button"
+                onClick={() => set({ tips: draft.tips.filter((_, k) => k !== i) })}
+              >
+                Remove
+              </button>
+            </div>
+          </div>
+        ))}
+        <button
+          type="button"
+          onClick={() =>
+            set({ tips: [...draft.tips, { id: newId(), title: '', body: '', icon: 'idea' }] })
+          }
+        >
+          + Add a tip
+        </button>
+      </section>
+
+      <section className="card stack">
+        <h2>Uploads</h2>
+        <Field
+          label="Most copies of one part per upload"
+          hint="1 to 20. All copies print on one plate."
+        >
+          <input
+            type="number"
+            min={1}
+            max={20}
+            value={draft.maxCopies}
+            onChange={(e) =>
+              set({ maxCopies: Math.max(1, Math.min(20, Math.round(Number(e.target.value) || 1))) })
+            }
+          />
+        </Field>
+      </section>
+
+      <section className="card stack">
+        <h2>Practice team for lectures</h2>
+        <p className="muted small">
+          “Practice team (never printed)” appears at the end of the team list. Use it to show the
+          upload in a lecture: its prints are checked like real ones but never sent to a printer,
+          and they don't count in usage.
+        </p>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={draft.practiceTeam}
+            onChange={(e) => set({ practiceTeam: e.target.checked })}
+          />
+          Show the practice team
+        </label>
+        <div>
+          <button type="button" onClick={resetPractice}>
+            Clear the practice team now
+          </button>
+        </div>
+      </section>
+
+      <div className="save-bar">
+        {message && <Notice tone={message.tone}>{message.text}</Notice>}
+        <button className="primary" disabled={!changed || busy} onClick={save}>
+          {busy ? 'Saving…' : changed ? 'Save settings' : 'Saved'}
+        </button>
+        {changed && (
+          <button type="button" onClick={() => (setDraft(saved), setMessage(null))}>
+            Undo changes
+          </button>
+        )}
+      </div>
     </div>
   );
 }

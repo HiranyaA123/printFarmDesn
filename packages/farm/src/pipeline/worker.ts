@@ -78,7 +78,8 @@ export class CheckWorker {
           job.files.filter((f) => /^view-\d\.png$/.test(f)),
           job.printSettings ?? undefined,
           { title: job.title, studentNote: job.studentNote },
-          job.orientation ?? null
+          job.orientation ?? null,
+          job.copies
         );
         done++;
       } catch (error) {
@@ -95,7 +96,8 @@ export class CheckWorker {
     views: string[],
     printSettings?: PrintSettings,
     text: { title: string; studentNote: string } = { title: '', studentNote: '' },
-    orientation: OrientationChoice | null = null
+    orientation: OrientationChoice | null = null,
+    copies = 1
   ) {
     const { portal, log } = this.opts;
     const jobLog = log.child({ jobId, number });
@@ -117,6 +119,7 @@ export class CheckWorker {
         supportPenaltySecondsPerGram: this.opts.supportPenaltySecondsPerGram,
         printSettings,
         orientation,
+        copies,
         log: jobLog,
       });
       report.previews.views = views;

@@ -26,7 +26,31 @@ After changing anything under `packages/portal/src/web`, run `npm run portal:bui
 - **Approve or reject** waiting jobs. Each print is one row with its time, plastic, height and warning tags (AI flagged, **No supports**, team-picked orientation, custom settings, a note); **Approve** and **Reject** work straight from the row. Open a row to see the views, the orientations the farm tried, the checks and the AI notes.
 - **Something wrong with the settings** (e.g. an overhang and no supports)? Open the row and use **Turn on supports and re-check**, **Let the farm choose the orientation**, or **Change other settings…**. The farm checks it again (usually under a minute) and it comes back to Approvals. The team sees what you changed. The same fix is in **All prints** for failed or approved-but-waiting prints.
 - When a print finishes, take the parts off (or check the arm's result), then press **Plate cleared**. Only press it when the plate really is empty and clean: the next print starts on it automatically.
-- Put the parts on the shelf; when a team collects, press **Collected**.
+- Put the parts on the shelf; when a team collects, press **Collected**. The **Ready shelf** lists the oldest first and marks parts left longer than the collection window as **Overdue**; an alert names those teams.
+- **Many clean prints waiting?** **Approve N with no warnings** (top of Approvals) approves every print with no warning tags in one go. Prints with any warning or a team note still need opening.
+- The box at the top of Approvals shows how long the print queue is and whether it should be done before the coming deadlines. If prints may be late, turn more printers on, or tell the teams.
+
+## Settings (demo portal → Settings)
+
+Change these whenever you need; teams see them the next time a page loads. Each save is in the activity log.
+
+- **Where teams collect their parts**, how many hours they have (48 by default) and an optional note (e.g. opening hours). Set the place before term starts: until then teams are told to ask a demo.
+- **Course deadlines:** name and date. Teams see the next one and are warned when a print may not be ready in time.
+- **Design tips:** what teams see under **Design tips**. Edit, reorder or remove the starter tips and add the course's own. Pick a picture for each tip.
+- **Most copies per upload** (1–20; 10 by default).
+- **Practice team for lectures:** see below.
+
+### Showing the upload in a lecture
+
+1. Choose **Practice team (never printed)** in the team list and set a PIN, as a student would.
+2. Upload a part. It is checked like a real one, and you can approve it, but it is never printed and never counted.
+3. After the lecture: Settings → **Clear the practice team now**. This deletes its PIN and prints. Real teams are not touched.
+
+The opening animation (the morphing wing being printed) plays once per browser session. To show it again, add `?intro` to the address, e.g. `https://<site>/?intro`.
+
+### Usage for the course team
+
+**Teams & usage** lists every team's uploads, prints done, parts, failures, rejections, plastic and print hours. Sort by any column, or **Download CSV** for a spreadsheet. Finished prints count once; the practice team is left out.
 
 ## When something goes wrong
 
@@ -39,7 +63,7 @@ After changing anything under `packages/portal/src/web`, run `npm run portal:bui
 | **Print #N would not slice onto a plate** | The rest of the queue keeps printing; the farm retries that one less and less often. Open it in **All prints** and fix its settings (or ask the team to change the model), or cancel it. |
 | **The last backup had a problem**         | Read the reason. "The drive is not connected": plug the backup drive back in; the next night's backup catches up. Anything else: run `npm run backup` and read what it says.             |
 | Website down                              | Restart `npm run portal`. Check the tunnel service (`cloudflared`) is running.                                                                                                           |
-| Team forgot its PIN                       | Demo portal → **Teams** → reset the PIN. The next visitor for that team sets a new one.                                                                                                  |
+| Team forgot its PIN                       | Demo portal → **Teams & usage** → **Reset PIN**. The next visitor for that team sets a new one.                                                                                          |
 | Arm in **FAULT** or **ESTOP**             | The farm stops sending it work. Fix the cause, release the e-stop, restart `npm run arm`.                                                                                                |
 | The TV shows no camera image              | The arm program isn't running or the camera isn't connected. Printing carries on without it.                                                                                             |
 

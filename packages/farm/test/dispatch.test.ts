@@ -134,11 +134,14 @@ const job = async (id: string) =>
     ).body
   );
 /** Upload, check (fake slicer) and approve a cube; returns the job id. */
-async function approvedJob(size = 20, cookie = team) {
+async function approvedJob(size = 20, cookie = team, copies = 1) {
   const body = await upload(
     portal,
     cookie,
-    [{ name: 'settings', value: JSON.stringify(SETTINGS) }],
+    [
+      { name: 'settings', value: JSON.stringify(SETTINGS) },
+      { name: 'copies', value: String(copies) },
+    ],
     {
       name: 'model',
       filename: 'c.stl',
@@ -219,6 +222,26 @@ describe('dispatcher', () => {
     expect(await commandResult(cmd.id)).toMatchObject({ ok: true });
     for (const id of ids) expect((await job(id)).state).toBe('ready');
     expect(store.flags('p1')).toMatchObject({ plateClear: true, setBy: 'demo:Sam' }); // invariant 3
+  });
+
+  it('prints all copies of a job on one plate, each with a tag, and claims the job once', async () => {
+    const triple = await approvedJob(20, team, 3);
+    const single = await approvedJob(15);
+    const checked = await job(triple);
+    expect(
+      checked.checkReport.rules.find((r: { id: string }) => r.id === 'copies_fit')
+    ).toMatchObject({
+      pass: true,
+    });
+    store.setPlateClear('p1', true, 'demo:setup', new Date(clock));
+    await dispatcher.tick();
+    expect(sims.get('p1')!.starts).toHaveLength(1);
+    const plate = store.activePlate('p1')!;
+    expect(plate.jobIds.sort()).toEqual([triple, single].sort()); // each job once
+    const layout = plate.layout as Array<{ jobId: string }>;
+    expect(layout.filter((p) => p.jobId === triple)).toHaveLength(3);
+    expect(layout.filter((p) => p.jobId === single)).toHaveLength(1);
+    for (const id of [triple, single]) expect((await job(id)).state).toBe('dispatching');
   });
 
   it('a failed print fails its jobs and leaves the plate not clear', async () => {

@@ -14,6 +14,7 @@ import fastifyStatic from '@fastify/static';
 import { ZodError } from 'zod';
 import {
   teamCodes,
+  PRACTICE_TEAM,
   type Logger,
   type PortalConfig,
   type StudentSettingsLimits,
@@ -75,7 +76,7 @@ export async function buildApp(deps: PortalDeps) {
   const now = deps.now ?? (() => new Date());
   const production = deps.production ?? process.env.NODE_ENV === 'production';
   const teams = teamCodes(deps.config.teams.streams, deps.config.teams.letters);
-  seedTeams(deps.db, teams);
+  seedTeams(deps.db, [...teams, PRACTICE_TEAM]); // the practice team for lectures (BUILD_SPEC 12.15)
   await deps.storage.ensure();
   const ctx: Ctx = {
     db: deps.db,

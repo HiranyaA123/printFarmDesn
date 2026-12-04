@@ -61,6 +61,8 @@ export const jobs = sqliteTable('jobs', {
   plateId: text('plate_id'),
   printerId: text('printer_id'),
   failureReason: text('failure_reason'),
+  /** How many of this part to print, all on one plate (BUILD_SPEC 12.15). */
+  copies: integer('copies').notNull().default(1),
 });
 export type JobRow = typeof jobs.$inferSelect;
 
@@ -112,6 +114,14 @@ export const farmStatus = sqliteTable('farm_status', {
   updatedAt: text('updated_at').notNull(),
 });
 
+/** Course settings demos change on the Settings page (BUILD_SPEC 12.15): one JSON row per key. */
+export const settings = sqliteTable('settings', {
+  key: text('key').primaryKey(),
+  value: text('value', { mode: 'json' }).notNull(),
+  updatedAt: text('updated_at').notNull(),
+  updatedBy: text('updated_by').notNull(),
+});
+
 export const activity = sqliteTable('activity', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   at: text('at').notNull(),
@@ -152,6 +162,10 @@ const MIGRATIONS: string[] = [
   // 4: team-picked orientation; details for add-printer commands (BUILD_SPEC 12.12)
   `ALTER TABLE jobs ADD COLUMN orientation TEXT;
    ALTER TABLE commands ADD COLUMN payload TEXT;`,
+  // 5: copies per job; course settings (BUILD_SPEC 12.15)
+  `ALTER TABLE jobs ADD COLUMN copies INTEGER NOT NULL DEFAULT 1;
+   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL,
+     updated_by TEXT NOT NULL);`,
 ];
 
 export type PortalDb = BetterSQLite3Database & { $client: Database.Database };

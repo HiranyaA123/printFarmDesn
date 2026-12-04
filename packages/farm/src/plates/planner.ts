@@ -131,6 +131,29 @@ export function planPlate(parts: PlatePart[], rules: RulesConfig): PlateLayout {
 }
 
 /**
+ * Plan a plate where each job's copies stay together (BUILD_SPEC 12.15): a job whose
+ * copies don't all fit is left off this plate entirely, and the rest are planned again
+ * without it, so a team never gets half its copies on one plate and half on another.
+ */
+export function planWholeJobs(parts: PlatePart[], rules: RulesConfig): PlateLayout {
+  const want = new Map<string, number>();
+  for (const p of parts) want.set(p.jobId, (want.get(p.jobId) ?? 0) + 1);
+  const dropped = new Set<string>();
+  let left = parts;
+  for (;;) {
+    const layout = planPlate(left, rules);
+    const got = new Map<string, number>();
+    for (const p of layout.placements) got.set(p.jobId, (got.get(p.jobId) ?? 0) + 1);
+    const partial = [...want.keys()].filter(
+      (id) => !dropped.has(id) && (got.get(id) ?? 0) < want.get(id)!
+    );
+    if (!partial.length) return { placements: layout.placements, unplaced: [...dropped] };
+    for (const id of partial) dropped.add(id);
+    left = left.filter((p) => !dropped.has(p.jobId)); // shrinks every round, so this ends
+  }
+}
+
+/**
  * Where a tag should join the part: the front (lowest y) of the part's bed-contact
  * area, as near its centre line as possible, so the whole notch lands on the part.
  * `mesh` must already be oriented with its min corner at the origin.

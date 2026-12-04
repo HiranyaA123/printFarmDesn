@@ -11,8 +11,10 @@ import {
   flexZoneRect,
   overlaps,
   planPlate,
+  planWholeJobs,
   type PlatePart,
 } from '../src/plates/planner.ts';
+import { copiesRules } from '../src/rules/rules.ts';
 import { buildPlateStl, normalize, orientedMesh } from '../src/plates/build.ts';
 import { readPlacedMesh } from '../src/slicer/mesh3mf.ts';
 import { binaryStl, box } from '../../../tools/make-fixtures.ts';
@@ -187,5 +189,42 @@ describe('building the plate', () => {
     // (two touching boxes, so not one closed solid; size and volume are what matter here)
     expect(size.map((n) => Math.round(n)).sort((a, b) => a - b)).toEqual([8, 24, 30]);
     expect(Math.abs(signedVolume(placed.positions))).toBeCloseTo(8 * 8 * 20 + 30 * 8 * 4, 0);
+  });
+});
+
+describe('copies (BUILD_SPEC 12.15)', () => {
+  const part = (jobId: string, w: number, d: number): PlatePart => ({
+    jobId,
+    teamId: '4L',
+    size: [w, d, 10],
+    attach: [w / 2, 0],
+  });
+  it('keeps every copy of a job on the same plate, or leaves the whole job for the next', () => {
+    const many = Array.from({ length: 4 }, () => part('big', 100, 100));
+    const layout = planWholeJobs([...many, part('small', 20, 20)], rules);
+    const count = (id: string) => layout.placements.filter((p) => p.jobId === id).length;
+    expect(count('big')).toBe(0); // only some of the four would fit: none go on this plate
+    expect(count('small')).toBe(1);
+    expect(layout.unplaced).toEqual(['big']);
+    const two = planWholeJobs([part('pair', 60, 60), part('pair', 60, 60)], rules);
+    expect(two.placements.map((p) => p.jobId)).toEqual(['pair', 'pair']);
+    expect(two.unplaced).toEqual([]);
+  });
+
+  it('checks the copies fit on one plate when the model is checked', () => {
+    const candidate = {
+      id: 'auto',
+      label: 'Auto',
+      rotation: 'auto' as const,
+      ok: true,
+      footprintMm: [60, 60] as [number, number],
+      heightMm: 20,
+    };
+    expect(copiesRules(candidate, 1, rules)).toEqual([]);
+    expect(copiesRules(candidate, 4, rules)[0]).toMatchObject({ id: 'copies_fit', pass: true });
+    const tooMany = copiesRules({ ...candidate, footprintMm: [120, 120] }, 6, rules)[0]!;
+    expect(tooMany).toMatchObject({ id: 'copies_fit', pass: false, value: 6 });
+    expect(tooMany.limit).toBeLessThan(6);
+    expect(tooMany.fix).toMatch(/copies or fewer/);
   });
 });

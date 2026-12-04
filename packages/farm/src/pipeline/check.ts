@@ -25,7 +25,7 @@ import { readPlacedMesh } from '../slicer/mesh3mf.ts';
 import { normalize } from '../plates/build.ts';
 import { toBinaryStl } from '../mesh/mesh.ts';
 import type { Slicer } from '../slicer/runner.ts';
-import { candidateRules, chooseCandidate, meshRules, score } from '../rules/rules.ts';
+import { candidateRules, chooseCandidate, copiesRules, meshRules, score } from '../rules/rules.ts';
 
 export interface CheckOptions {
   rules: RulesConfig;
@@ -39,6 +39,8 @@ export interface CheckOptions {
   printSettings?: PrintSettings | undefined;
   /** The face the team wants on the plate (BUILD_SPEC 12.12); absent = the farm chooses. */
   orientation?: OrientationChoice | null | undefined;
+  /** How many copies the team wants, all on one plate (BUILD_SPEC 12.15). */
+  copies?: number | undefined;
 }
 
 export interface CheckOutput {
@@ -189,7 +191,11 @@ export async function checkModel(stlPath: string, opts: CheckOptions): Promise<C
   const [plateW, plateD] = opts.rules.plate.sizeMm;
   const size = meshReport.bboxMm.map((n) => Math.round(n)).join(' × ');
   const rules = chosen
-    ? [...meshResults, ...candidateRules(chosen, opts.rules)]
+    ? [
+        ...meshResults,
+        ...candidateRules(chosen, opts.rules),
+        ...copiesRules(chosen, opts.copies ?? 1, opts.rules),
+      ]
     : [
         ...meshResults,
         picked && !picked.ok

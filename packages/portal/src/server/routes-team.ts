@@ -18,6 +18,7 @@ import {
   type OrientationChoice,
   SUPPORT_CHOICES,
   teamCodeSchema,
+  PRACTICE_TEAM,
 } from '@print-farm/shared';
 import {
   createSession,
@@ -32,6 +33,7 @@ import {
   actorOf,
 } from './auth.ts';
 import { jobs, teams } from './db.ts';
+import { getCourse, queueForecast, teamJobExtras, teamUsage } from './course.ts';
 import { checkPng, checkStl, JOB_FILE_NAME, MAX_VIEW_BYTES } from './files.ts';
 import {
   applyJobEvent,
@@ -45,8 +47,12 @@ import {
 } from './jobs.ts';
 import { requireTeam, sessionCookie, type Ctx } from './app.ts';
 
+/** A configured team, or the practice team while demos have it switched on (BUILD_SPEC 12.15). */
 const teamId = (ctx: Ctx) =>
-  teamCodeSchema.refine((t) => ctx.teams.includes(t), 'Choose your team from the list.');
+  teamCodeSchema.refine(
+    (t) => ctx.teams.includes(t) || (t === PRACTICE_TEAM && getCourse(ctx.db).practiceTeam),
+    'Choose your team from the list.'
+  );
 
 const TERMINAL = JOB_STATES.filter(isTerminal);
 export const MAX_ACTIVE_JOBS_PER_TEAM = 10;
@@ -54,15 +60,38 @@ export const MAX_ACTIVE_JOBS_PER_TEAM = 10;
 export function registerTeamRoutes(app: FastifyInstance, ctx: Ctx) {
   const { db } = ctx;
 
-  app.get('/api/teams', async () =>
-    db
+  app.get('/api/teams', async () => {
+    const practice = getCourse(db).practiceTeam;
+    const order = [...ctx.teams, ...(practice ? [PRACTICE_TEAM] : [])];
+    return db
       .select({ id: teams.id, needsSetup: sql<number>`${teams.pinHash} IS NULL` })
       .from(teams)
       .all()
-      .filter((t) => ctx.teams.includes(t.id))
-      .sort((a, b) => ctx.teams.indexOf(a.id) - ctx.teams.indexOf(b.id))
-      .map((t) => ({ id: t.id, needsSetup: !!t.needsSetup }))
-  );
+      .filter((t) => order.includes(t.id))
+      .sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
+      .map((t) => ({ id: t.id, needsSetup: !!t.needsSetup, practice: t.id === PRACTICE_TEAM }));
+  });
+
+  // Course settings everyone may read: where to collect, deadlines, design tips (BUILD_SPEC 12.15).
+  app.get('/api/course', async () => getCourse(db));
+
+  // How busy the farm is, for the team home page and the upload page.
+  app.get('/api/queue-status', async (req) => {
+    if (!req.auth) throw new HttpError(401, 'Sign in first.');
+    const f = queueForecast(db, ctx.now());
+    return {
+      queued: f.queued,
+      printingMinutes: f.printingMinutes,
+      printers: f.printers,
+      endsAt: f.endsAt,
+    };
+  });
+
+  // The team's own totals (finished prints count once).
+  app.get('/api/team/usage', async (req) => {
+    const auth = requireTeam(req);
+    return teamUsage(db, [auth.teamId])[0];
+  });
 
   app.get('/api/me', async (req) => ({
     auth: req.auth
@@ -188,14 +217,16 @@ export function registerTeamRoutes(app: FastifyInstance, ctx: Ctx) {
 
   app.get('/api/jobs', async (req) => {
     const auth = requireTeam(req);
-    return teamJobs(db, auth.teamId).map((j) => teamJobView(db, j));
+    const list = teamJobs(db, auth.teamId);
+    const extras = teamJobExtras(db, list, ctx.now());
+    return list.map((j) => ({ ...teamJobView(db, j), ...extras(j) }));
   });
 
   app.get('/api/jobs/:id', async (req) => {
     const auth = requireTeam(req);
     const job = getJob(db, (req.params as { id: string }).id);
     if (job.teamId !== auth.teamId) throw new HttpError(404, 'Job not found.');
-    return teamJobView(db, job);
+    return { ...teamJobView(db, job), ...teamJobExtras(db, [job], ctx.now())(job) };
   });
 
   // Teams cancel their own jobs; demos may cancel any job (before dispatch).
@@ -291,8 +322,12 @@ export function registerTeamRoutes(app: FastifyInstance, ctx: Ctx) {
           previousJobId: z.string().max(64).default(''),
           settings: z.string().max(2000).default(''),
           orientation: z.string().max(200).default(''),
+          copies: z.coerce.number().int().min(1, 'Ask for at least one copy.').default(1),
         })
         .parse(fields);
+      const { maxCopies } = getCourse(db);
+      if (meta.copies > maxCopies)
+        throw new HttpError(400, `You can ask for up to ${maxCopies} copies of one part.`);
       if (meta.previousJobId) {
         const prev = db.select().from(jobs).where(eq(jobs.id, meta.previousJobId)).get();
         if (!prev || prev.teamId !== auth.teamId || !isTerminal(prev.state))
@@ -348,6 +383,7 @@ export function registerTeamRoutes(app: FastifyInstance, ctx: Ctx) {
             previousJobId: meta.previousJobId || null,
             printSettings,
             orientation,
+            copies: meta.copies,
             files: [
               { kind: 'stl', name: 'model.stl', size: stlSize },
               ...views.map((v, i) => ({

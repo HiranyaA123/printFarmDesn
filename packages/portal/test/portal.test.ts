@@ -61,10 +61,11 @@ async function jobAwaitingApproval(cookie: string) {
 
 describe('team login', () => {
   it('lists all 60 teams in dropdown order, none set up yet', async () => {
-    const teams = json(await get('/api/teams'));
-    expect(teams).toHaveLength(60);
-    expect(teams[0]).toEqual({ id: '1A', needsSetup: true });
-    expect(teams.at(-1).id).toBe('4O');
+    const teams = json(await get('/api/teams')) as Array<{ id: string; practice: boolean }>;
+    expect(teams.filter((t) => !t.practice)).toHaveLength(60);
+    expect(teams[0]).toEqual({ id: '1A', needsSetup: true, practice: false });
+    expect(teams.at(-2)!.id).toBe('4O');
+    expect(teams.at(-1)).toMatchObject({ id: '0P', practice: true }); // lectures (BUILD_SPEC 12.15)
   });
 
   it('the first visitor sets the PIN; nobody can set it again', async () => {
@@ -352,6 +353,7 @@ describe('farm API', () => {
         files: ['model.stl', 'view-0.png'],
         printSettings: RULES.studentSettings.defaults,
         orientation: null,
+        copies: 1,
       },
     ]);
     const file = await get(`/api/farm/jobs/${id}/files/model.stl`, FARM);

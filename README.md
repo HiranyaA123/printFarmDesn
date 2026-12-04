@@ -50,6 +50,8 @@ npm run portal           # http://127.0.0.1:8080 (team portal) and /demo/ (demo 
 ```
 
 - **Teams** pick their stream and team from the dropdown. The first person for a team sets its six-digit PIN; teammates sign in with it. A demo can reset a forgotten PIN under **Teams**.
+- **Queue and deadlines:** teams take turns in the print queue. Each print shows its place and a "ready by about…" estimate, and a warning if it may miss a course deadline. Teams can ask for several copies of a part in one upload, and read **Design tips** before uploading. Ready prints say where and by when to collect.
+- **Demo Settings page:** where to collect, course deadlines, design tips, most copies per upload, and the practice team for lectures (RUNBOOK "Settings"). **Teams & usage** has every team's totals and a CSV download.
 - **Updates:** teams aren't emailed. When they sign in, a **What's new** panel lists what happened to their prints since they last pressed **Mark as read**.
 - **Print settings**: when uploading, a team picks layer height, walls, infill amount and pattern, top/bottom layers, supports and ironing, starting from the lab's recommended settings. The allowed values are in `config/rules.yaml` → `studentSettings`; temperatures, speeds and everything else stay as the lab's profile.
 - **Demos** use `/demo/` with the shared `demo` login (password `DEMO_PASSWORD` in `.env`) and type their own name, which goes in the activity log.

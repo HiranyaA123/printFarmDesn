@@ -11,6 +11,7 @@ import { commands, farmStatus, jobFiles, jobs } from './db.ts';
 import { checkPng, isJpeg, JOB_FILE_NAME, MAX_PHOTO_BYTES } from './files.ts';
 import { applyJobEvent, getJob, HttpError, jobFilesOf, logActivity } from './jobs.ts';
 import { farmSnapshotSchema } from './routes-demo.ts';
+import { printQueue } from './course.ts';
 import type { Ctx } from './app.ts';
 
 /** Events the farm may report. Approve/reject/cancel/collected are people's decisions;
@@ -132,19 +133,24 @@ export function registerFarmRoutes(app: FastifyInstance, ctx: Ctx) {
         studentNote: j.studentNote, // untrusted text: the farm passes it to the AI as data only
         printSettings: j.printSettings, // null only for jobs from before settings existed
         orientation: j.orientation,
+        copies: j.copies,
         files: jobFilesOf(db, j.id).map((f) => f.name),
       })),
-      queued: pick('queued').map((j) => ({
-        id: j.id,
-        number: j.number,
-        teamId: j.teamId,
-        approvedAt: j.approvedAt,
-        chosenCandidateId: j.chosenCandidateId,
-        checkReport: j.checkReport,
-        printSettings: j.printSettings,
-        orientation: j.orientation,
-        files: jobFilesOf(db, j.id).map((f) => f.name),
-      })),
+      // Teams take turns (BUILD_SPEC 12.15); practice prints are never sent to print.
+      queued: printQueue(db)
+        .slice(0, 100)
+        .map((j) => ({
+          id: j.id,
+          number: j.number,
+          teamId: j.teamId,
+          approvedAt: j.approvedAt,
+          chosenCandidateId: j.chosenCandidateId,
+          checkReport: j.checkReport,
+          printSettings: j.printSettings,
+          orientation: j.orientation,
+          copies: j.copies,
+          files: jobFilesOf(db, j.id).map((f) => f.name),
+        })),
       commands: db
         .select()
         .from(commands)

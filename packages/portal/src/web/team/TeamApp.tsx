@@ -9,20 +9,38 @@ import {
   type FormEvent,
 } from 'react';
 import type { JobState } from '@print-farm/shared';
-import type { TeamJobView } from '../../server/jobs.ts';
+import type { TeamJobView as BaseJobView } from '../../server/jobs.ts';
+import type { TeamJobExtras } from '../../server/course.ts';
+import type { TeamUsage } from '../../server/course.ts';
 import { api, ApiError, fileUrl, uploadForm } from '../api.ts';
 import {
   Field,
+  formatDay,
+  formatHours,
   formatMinutes,
   formatTime,
+  fromNow,
   Header,
   Hero,
   Notice,
   StateChip,
   Timeline,
+  useCourse,
   useHashRoute,
   usePoll,
 } from '../common.tsx';
+import { nextDeadline, PRACTICE_TEAM } from '@print-farm/shared/course';
+import { prefersReducedMotion, WingArt } from '../wing.tsx';
+import { TipIcon } from '../tip-icons.tsx';
+
+/** A job as the team sees it, with its place in the queue and collection details (12.15). */
+type TeamJobView = BaseJobView & TeamJobExtras;
+type QueueStatus = {
+  queued: number;
+  printingMinutes: number;
+  printers: number;
+  endsAt: string | null;
+};
 import type { LoadedModel, Vec3 } from '../stl-preview.tsx';
 import { describeSettings } from '@print-farm/shared/settings-labels';
 import type { OrientationChoice, PrintSettings } from '@print-farm/shared/print-settings';
@@ -111,12 +129,12 @@ function TeamLogin({ devMode, onDone }: { devMode: boolean; onDone: () => void }
             >
               <option value="">Choose stream and team…</option>
               {streams.map((s) => (
-                <optgroup key={s} label={`Stream ${s}`}>
+                <optgroup key={s} label={s === '0' ? 'Practice (for lectures)' : `Stream ${s}`}>
                   {teams
                     .filter((t) => t.id[0] === s)
                     .map((t) => (
                       <option key={t.id} value={t.id}>
-                        Team {t.id}
+                        {t.id === PRACTICE_TEAM ? 'Practice team (never printed)' : `Team ${t.id}`}
                         {t.needsSetup ? ' (new)' : ''}
                       </option>
                     ))}
@@ -213,7 +231,10 @@ function TeamHome({ teamId, onLogout }: { teamId: string; onLogout: () => void }
             <a className={`button ghost${page ? '' : ' current'}`} href="#/">
               My prints
             </a>
-            {page && page !== 'new' && (
+            <a className={`button ghost${page === 'tips' ? ' current' : ''}`} href="#/tips">
+              Design tips
+            </a>
+            {page && page !== 'new' && page !== 'tips' && (
               <a className="button primary" href="#/new">
                 New print
               </a>
@@ -224,8 +245,16 @@ function TeamHome({ teamId, onLogout }: { teamId: string; onLogout: () => void }
           </>
         }
       />
+      {teamId === PRACTICE_TEAM && (
+        <Notice tone="info">
+          This is the <strong>practice team</strong> for lectures. Uploads are checked like real
+          ones, but they are never printed, and a demo clears them after the lecture.
+        </Notice>
+      )}
       {page === 'new' ? (
         <NewPrint previousJobId={id ?? null} />
+      ) : page === 'tips' ? (
+        <Tips />
       ) : page === 'jobs' && id ? (
         <JobDetail id={id} />
       ) : (
@@ -261,10 +290,12 @@ function JobList({ teamId }: { teamId: string }) {
         : `${active.length} in progress${ready ? ` · ${ready} ready to collect` : ''}`}
     </Hero>
   );
+  const farm = <FarmStatus />;
   if (!jobs.length)
     return (
       <>
         {hero}
+        {farm}
         <section className="card empty">
           <h2>No prints yet</h2>
           <p>
@@ -280,6 +311,7 @@ function JobList({ teamId }: { teamId: string }) {
   return (
     <section>
       {hero}
+      {farm}
       <Updates />
       <h2 className="section-title">All prints</h2>
       <ul className="job-list">
@@ -295,7 +327,11 @@ function JobList({ teamId }: { teamId: string }) {
                 <strong>
                   #{j.number} {j.title}
                 </strong>
-                <span className="muted small">Uploaded {formatTime(j.createdAt)}</span>
+                <span className="muted small">
+                  Uploaded {formatTime(j.createdAt)}
+                  {j.copies > 1 && ` · ${j.copies} copies`}
+                </span>
+                <JobWhen job={j} />
               </span>
               <StateChip state={j.state} />
             </a>
@@ -441,6 +477,8 @@ function JobDetail({ id }: { id: string }) {
         </Notice>
       )}
       {job.failureReason && <Notice tone="bad">{job.failureReason}</Notice>}
+      {job.queue && <QueueNotice queue={job.queue} />}
+      {job.collection && <CollectNotice collection={job.collection} />}
       <div className="gallery">
         {images.map((f) => (
           <figure key={f.name}>
@@ -489,9 +527,15 @@ function JobDetail({ id }: { id: string }) {
             <section className="card">
               <h2>Print estimate</h2>
               <dl className="stats">
-                <dt>Print time</dt>
+                {job.copies > 1 && (
+                  <>
+                    <dt>Copies</dt>
+                    <dd>{job.copies}, on one plate</dd>
+                  </>
+                )}
+                <dt>Print time{job.copies > 1 ? ' (each)' : ''}</dt>
                 <dd>{formatMinutes(job.check.chosen.printSeconds)}</dd>
-                <dt>Filament</dt>
+                <dt>Filament{job.copies > 1 ? ' (each)' : ''}</dt>
                 <dd>{job.check.chosen.filamentG?.toFixed(1) ?? '—'} g</dd>
                 <dt>Supports</dt>
                 <dd>{job.check.chosen.supportG?.toFixed(1) ?? '—'} g</dd>
@@ -531,6 +575,9 @@ function NewPrint({ previousJobId }: { previousJobId: string | null }) {
   const [model, setModel] = useState<LoadedModel | null>(null);
   const [title, setTitle] = useState('');
   const [note, setNote] = useState('');
+  const [copies, setCopies] = useState(1);
+  const course = useCourse();
+  const maxCopies = course?.maxCopies ?? 1;
   const [error, setError] = useState('');
   const [progress, setProgress] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -586,6 +633,7 @@ function NewPrint({ previousJobId }: { previousJobId: string | null }) {
       const form = new FormData();
       form.append('title', title);
       form.append('note', note);
+      form.append('copies', String(copies));
       if (settings) form.append('settings', JSON.stringify(settings));
       if (orientation) form.append('orientation', JSON.stringify(orientation));
       if (previousJobId) form.append('previousJobId', previousJobId);
@@ -603,8 +651,10 @@ function NewPrint({ previousJobId }: { previousJobId: string | null }) {
   return (
     <section>
       <Hero eyebrow="Upload" title={previousJobId ? 'Upload a new version' : 'New print'}>
-        White PLA only. One part per upload. Sizes are read in millimetres.
+        White PLA only. One part per upload (ask for several copies below). Sizes are read in
+        millimetres. New to 3D printing? Read the <a href="#/tips">design tips</a> first.
       </Hero>
+      <UploadOutlook />
       <form onSubmit={submit} className="upload">
         <div
           className={`dropzone ${dragging ? 'dragging' : ''}`}
@@ -679,6 +729,25 @@ function NewPrint({ previousJobId }: { previousJobId: string | null }) {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               maxLength={80}
+              required
+            />
+          </Field>
+          <Field
+            label="How many copies?"
+            hint={
+              maxCopies > 1
+                ? `Up to ${maxCopies}. All copies print together on one plate, each with your team tag.`
+                : 'One copy per upload.'
+            }
+          >
+            <input
+              type="number"
+              min={1}
+              max={maxCopies}
+              value={copies}
+              onChange={(e) =>
+                setCopies(Math.max(1, Math.min(maxCopies, Math.round(Number(e.target.value) || 1))))
+              }
               required
             />
           </Field>
@@ -797,6 +866,180 @@ export function SettingsSummary({
           )
         )}
       </dl>
+    </section>
+  );
+}
+
+// ---------- queue, deadlines, collection and tips (BUILD_SPEC 12.15) ----------
+
+/** How busy the farm is, the next deadline and the team's own totals. */
+function FarmStatus() {
+  const [status, setStatus] = useState<QueueStatus | null>(null);
+  const [usage, setUsage] = useState<TeamUsage | null>(null);
+  const course = useCourse();
+  usePoll(() => {
+    api<QueueStatus>('/api/queue-status').then(setStatus, () => undefined);
+    api<TeamUsage>('/api/team/usage').then(setUsage, () => undefined);
+  }, 60_000);
+  const next = course ? nextDeadline(course.deadlines, new Date()) : null;
+  if (!status && !next) return null;
+  return (
+    <section className="card farm-status" aria-label="Farm status">
+      {status && (
+        <p>
+          <strong>Print queue:</strong>{' '}
+          {status.queued
+            ? `${status.queued} print${status.queued > 1 ? 's' : ''} waiting, about ${formatHours(status.printingMinutes)} of printing on ${status.printers} printer${status.printers === 1 ? '' : 's'}.`
+            : 'empty: new prints start as soon as they are approved.'}
+          {status.queued > 0 &&
+            status.endsAt &&
+            ` The last should be ready ${formatDay(status.endsAt)}.`}
+        </p>
+      )}
+      {next && (
+        <p>
+          <strong>Next deadline:</strong> {next.title}, {formatDay(next.dueAt)} (
+          {fromNow(next.dueAt)}). Upload early: everyone prints in the last days.
+        </p>
+      )}
+      {usage && usage.uploads > 0 && (
+        <p className="muted small">
+          Your team so far: {usage.done} print{usage.done === 1 ? '' : 's'} done ({usage.parts} part
+          {usage.parts === 1 ? '' : 's'}, {usage.plasticG} g of plastic, {usage.printHours} h of
+          printing).
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** One line under a print in the list: its place in the queue, or when to collect it. */
+function JobWhen({ job }: { job: TeamJobView }) {
+  if (job.collection)
+    return (
+      <span className={`small ${job.collection.overdue ? 'late' : 'muted'}`}>
+        {job.collection.overdue
+          ? 'Waiting on the shelf: please collect it'
+          : `Collect by ${formatDay(job.collection.collectBy)}`}
+      </span>
+    );
+  if (!job.queue) return null;
+  const { position, readyAt, lateFor } = job.queue;
+  return (
+    <span className={`small ${lateFor ? 'late' : 'muted'}`}>
+      {position ? `Number ${position} in the queue` : 'On a printer'}
+      {readyAt && ` · ready about ${formatDay(readyAt)}`}
+      {lateFor && ` · may miss "${lateFor.title}"`}
+    </span>
+  );
+}
+
+function QueueNotice({ queue }: { queue: NonNullable<TeamJobView['queue']> }) {
+  return (
+    <>
+      <Notice tone="info">
+        {queue.position && (
+          <>
+            Your print is <strong>number {queue.position}</strong> in the queue. Teams take turns,
+            so one team's many uploads can't hold yours up.{' '}
+          </>
+        )}
+        {queue.readyAt ? (
+          <>
+            Estimated ready: <strong>{formatDay(queue.readyAt)}</strong> ({fromNow(queue.readyAt)}).
+            This is a rough estimate; parts share plates, so it is often sooner.
+          </>
+        ) : (
+          'No printers are reporting right now, so there is no estimate yet.'
+        )}
+      </Notice>
+      {queue.lateFor && (
+        <Notice tone="warn">
+          This may not be ready before <strong>{queue.lateFor.title}</strong> (
+          {formatDay(queue.lateFor.dueAt)}). If that matters, talk to a demo.
+        </Notice>
+      )}
+    </>
+  );
+}
+
+function CollectNotice({ collection }: { collection: NonNullable<TeamJobView['collection']> }) {
+  return (
+    <Notice tone={collection.overdue ? 'warn' : 'good'}>
+      {collection.overdue ? (
+        <>
+          <strong>Please collect it as soon as possible.</strong> It has been waiting since{' '}
+          {formatDay(collection.readyAt)}.{' '}
+        </>
+      ) : (
+        <>
+          Collect it by <strong>{formatDay(collection.collectBy)}</strong>.{' '}
+        </>
+      )}
+      <strong>Where:</strong> {collection.location || 'ask a demo at the print farm'}.
+      {collection.note && <> {collection.note}</>}
+    </Notice>
+  );
+}
+
+/** On the upload page: the next deadline and how long the queue is right now. */
+function UploadOutlook() {
+  const course = useCourse();
+  const [status, setStatus] = useState<QueueStatus | null>(null);
+  useEffect(() => {
+    api<QueueStatus>('/api/queue-status').then(setStatus, () => undefined);
+  }, []);
+  const next = course ? nextDeadline(course.deadlines, new Date()) : null;
+  const busy = status && status.queued > 0 && status.endsAt;
+  if (!next && !busy) return null;
+  return (
+    <Notice tone="info">
+      {next && (
+        <>
+          Next deadline: <strong>{next.title}</strong>, {formatDay(next.dueAt)} (
+          {fromNow(next.dueAt)}).{' '}
+        </>
+      )}
+      {busy && (
+        <>
+          Right now {status.queued} print{status.queued > 1 ? 's are' : ' is'} waiting; the queue
+          should be done about {formatDay(status.endsAt!)}.
+        </>
+      )}
+    </Notice>
+  );
+}
+
+/** Design tips, written by the course team on the demo Settings page. */
+function Tips() {
+  const course = useCourse();
+  if (!course) return <p className="loading">Loading…</p>;
+  return (
+    <section>
+      <Hero eyebrow="Before you upload" title="Design tips">
+        Short advice for parts that print well the first time, so your morphing wing flies.
+      </Hero>
+      <WingArt className="tips-hero-art" tone="light" animated={!prefersReducedMotion()} />
+      {course.tips.length === 0 ? (
+        <p className="empty-line">No tips yet.</p>
+      ) : (
+        <div className="tips">
+          {course.tips.map((t) => (
+            <article key={t.id} className="card tip">
+              <TipIcon icon={t.icon} />
+              <div>
+                <h2>{t.title}</h2>
+                <p className="pre-line">{t.body}</p>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+      <p>
+        <a className="button primary" href="#/new">
+          Upload a print
+        </a>
+      </p>
     </section>
   );
 }

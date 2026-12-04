@@ -14,6 +14,7 @@ import {
   printerRecordSchema,
   printSettingsSchema,
   settingsProblems,
+  courseSettingsSchema,
 } from '@print-farm/shared';
 import {
   createSession,
@@ -24,7 +25,24 @@ import {
   sameSecret,
 } from './auth.ts';
 import { activity, COMMAND_TYPES, commands, farmStatus, jobs, teams } from './db.ts';
-import { applyJobEvent, demoJobView, getJob, HttpError, logActivity } from './jobs.ts';
+import {
+  applyJobEvent,
+  cleanForApproval,
+  demoJobView,
+  getJob,
+  HttpError,
+  logActivity,
+} from './jobs.ts';
+import {
+  deadlineOutlook,
+  getCourse,
+  overdueJobs,
+  readySince,
+  resetPractice,
+  saveCourse,
+  teamUsage,
+  usageCsv,
+} from './course.ts';
 import { requireDemo, sessionCookie, type Ctx } from './app.ts';
 import { redactPayload } from './routes-farm.ts';
 
@@ -179,30 +197,50 @@ export function registerDemoRoutes(app: FastifyInstance, ctx: Ctx) {
     return demoJobView(db, getJob(db, (req.params as { id: string }).id));
   });
 
+  const approve = (jobId: string, demoName: string, candidateId?: string, bulk = false) => {
+    const job = getJob(db, jobId);
+    const report = job.checkReport;
+    const chosen = candidateId ?? job.chosenCandidateId ?? report?.chosenId ?? null;
+    if (!report || !chosen || !report.candidates.some((c) => c.id === chosen && c.ok))
+      throw new HttpError(409, 'Choose a candidate that sliced successfully before approving.');
+    const at = ctx.now().toISOString();
+    const by = `demo:${demoName}`;
+    return applyJobEvent(ctx, job.id, 'approve', by, {
+      patch: {
+        chosenCandidateId: chosen,
+        approvedAt: at,
+        demoDecision: { by, at, decision: 'approved', message: '' },
+      },
+      detail: { candidateId: chosen, ...(bulk ? { bulk: true } : {}) },
+    });
+  };
+
   // Approve, optionally choosing a different slicer candidate (orientation).
   app.post('/api/demo/jobs/:id/approve', async (req) => {
     const auth = requireDemo(req);
     const { candidateId } = z
       .object({ candidateId: z.string().max(40).optional() })
       .parse(req.body ?? {});
-    const job = getJob(db, (req.params as { id: string }).id);
-    const report = job.checkReport;
-    const chosen = candidateId ?? report?.chosenId ?? null;
-    if (!report || !chosen || !report.candidates.some((c) => c.id === chosen && c.ok))
-      throw new HttpError(409, 'Choose a candidate that sliced successfully before approving.');
-    const at = ctx.now().toISOString();
-    const by = `demo:${auth.demoName}`;
-    return demoJobView(
-      db,
-      applyJobEvent(ctx, job.id, 'approve', by, {
-        patch: {
-          chosenCandidateId: chosen,
-          approvedAt: at,
-          demoDecision: { by, at, decision: 'approved', message: '' },
-        },
-        detail: { candidateId: chosen },
-      })
-    );
+    return demoJobView(db, approve((req.params as { id: string }).id, auth.demoName, candidateId));
+  });
+
+  // Approve every print with no warnings in one go (BUILD_SPEC 12.15). Only the ids the
+  // demo saw are approved, and each is checked again here, so nothing new slips in.
+  app.post('/api/demo/approve-clean', async (req) => {
+    const auth = requireDemo(req);
+    const { ids } = z.object({ ids: z.array(z.string().max(64)).max(500) }).parse(req.body);
+    const approved: number[] = [];
+    const skipped: number[] = [];
+    for (const id of ids) {
+      const job = db.select().from(jobs).where(eq(jobs.id, id)).get();
+      if (!job) continue;
+      if (!cleanForApproval(job)) {
+        skipped.push(job.number);
+        continue;
+      }
+      approved.push(approve(id, auth.demoName, undefined, true).number);
+    }
+    return { approved, skipped };
   });
 
   app.post('/api/demo/jobs/:id/reject', async (req) => {
@@ -485,7 +523,74 @@ export function registerDemoRoutes(app: FastifyInstance, ctx: Ctx) {
         level: 'warn',
         message: `${queue} print${queue > 1 ? 's have' : ' has'} waited over 2 hours for approval.`,
       });
+    const course = getCourse(db);
+    const overdue = overdueJobs(db, course, ctx.now());
+    if (overdue.length)
+      alerts.push({
+        level: 'warn',
+        message: `${overdue.length} part${overdue.length > 1 ? 's have' : ' has'} waited on the shelf for over ${course.collection.windowHours} hours (teams ${[...new Set(overdue.map((o) => o.job.teamId))].join(', ')}). See Ready shelf.`,
+      });
     return alerts;
+  });
+
+  // Ready parts, oldest first, with how long each has waited (BUILD_SPEC 12.15).
+  app.get('/api/demo/shelf', async (req) => {
+    requireDemo(req);
+    const course = getCourse(db);
+    const ready = db.select().from(jobs).where(eq(jobs.state, 'ready')).all();
+    const since = readySince(
+      db,
+      ready.map((j) => j.id)
+    );
+    const limit = course.collection.windowHours * 3_600_000;
+    const now = ctx.now().getTime();
+    return ready
+      .map((j) => {
+        const readyAt = since.get(j.id) ?? j.updatedAt;
+        return { ...demoJobView(db, j), readyAt, overdue: now - Date.parse(readyAt) > limit };
+      })
+      .sort((a, b) => a.readyAt.localeCompare(b.readyAt));
+  });
+
+  // How the queue stands against the coming deadlines.
+  app.get('/api/demo/outlook', async (req) => {
+    requireDemo(req);
+    return deadlineOutlook(db, ctx.now());
+  });
+
+  // Course settings (BUILD_SPEC 12.15).
+  app.get('/api/demo/settings', async (req) => {
+    requireDemo(req);
+    return getCourse(db);
+  });
+  app.post('/api/demo/settings', async (req) => {
+    const auth = requireDemo(req);
+    const value = courseSettingsSchema.parse(req.body);
+    const ids = [...value.deadlines.map((d) => d.id), ...value.tips.map((t) => t.id)];
+    if (new Set(ids).size !== ids.length) throw new HttpError(400, 'Two items share an id.');
+    return saveCourse(db, value, `demo:${auth.demoName}`, ctx.now());
+  });
+
+  // Clear the practice team for the next lecture: its PIN, prints and files.
+  app.post('/api/demo/practice/reset', async (req) => {
+    const auth = requireDemo(req);
+    const removed = await resetPractice(db, ctx.storage, `demo:${auth.demoName}`, ctx.now());
+    return { removed };
+  });
+
+  // Every team's prints, parts, plastic and hours; also as CSV for the course coordinators.
+  app.get('/api/demo/usage', async (req) => {
+    requireDemo(req);
+    return teamUsage(db, ctx.teams);
+  });
+  app.get('/api/demo/usage.csv', async (req, reply) => {
+    requireDemo(req);
+    const day = ctx.now().toISOString().slice(0, 10);
+    reply
+      .header('Content-Type', 'text/csv; charset=utf-8')
+      .header('Content-Disposition', `attachment; filename="print-usage-${day}.csv"`)
+      .header('Cache-Control', 'no-store');
+    return '\ufeff' + usageCsv(teamUsage(db, ctx.teams));
   });
 
   app.get('/api/demo/teams', async (req) => {

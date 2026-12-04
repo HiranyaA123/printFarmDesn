@@ -7,7 +7,8 @@
     ".": "./src/index.ts",
     "./print-settings": "./src/print-settings.ts",
     "./job-state": "./src/job-state.ts",
-    "./settings-labels": "./src/settings-labels.ts"
+    "./settings-labels": "./src/settings-labels.ts",
+    "./course": "./src/course.ts"
   },
   "dependencies": {
     "dotenv": "^18.0.10",

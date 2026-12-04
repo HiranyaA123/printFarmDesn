@@ -2,6 +2,7 @@
 // Messages are written for first-year students; every failure says how to fix it.
 import type { CheckReport, RulesConfig } from '@print-farm/shared';
 import type { MeshReport } from '../mesh/mesh.ts';
+import { planPlate, type PlatePart } from '../plates/planner.ts';
 
 type Rule = CheckReport['rules'][number];
 type Candidate = CheckReport['candidates'][number];
@@ -149,6 +150,46 @@ export const score = (c: Candidate, k: number) =>
  * The lowest-scoring candidate that passes every rule wins. If none pass, choose the
  * lowest score overall, so the team sees the best attempt's problems.
  */
+/**
+ * All of a job's copies go on one plate together (BUILD_SPEC 12.15), each with its
+ * team tag, so check they fit. One copy needs no extra rule.
+ */
+export function copiesRules(c: Candidate, copies: number, cfg: RulesConfig): Rule[] {
+  if (copies <= 1) return [];
+  const [fx, fy] = c.footprintMm ?? [0, 0];
+  const part: PlatePart = {
+    jobId: 'copy',
+    teamId: '9Z', // tags are two characters for every team
+    size: [fx, fy, c.heightMm ?? 0],
+    attach: [fx / 2, 0],
+  };
+  const placed = planPlate(
+    Array.from({ length: copies }, (_, i) => ({ ...part, jobId: `copy-${i}` })),
+    cfg
+  ).placements.length;
+  return [
+    placed >= copies
+      ? {
+          id: 'copies_fit',
+          pass: true,
+          value: copies,
+          limit: placed,
+          message: `All ${copies} copies fit on one plate.`,
+        }
+      : {
+          id: 'copies_fit',
+          pass: false,
+          value: copies,
+          limit: placed,
+          message: `Only ${placed} of your ${copies} copies fit on one plate.`,
+          fix:
+            placed > 0
+              ? `Ask for ${placed} copies or fewer, and upload the rest as another print.`
+              : 'Make the part smaller, or ask for one copy.',
+        },
+  ];
+}
+
 export function chooseCandidate(candidates: Candidate[], cfg: RulesConfig): Candidate | null {
   const ok = candidates.filter((c) => c.ok && c.score !== undefined);
   if (!ok.length) return null;

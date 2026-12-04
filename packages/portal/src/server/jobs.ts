@@ -117,6 +117,7 @@ export function createJob(
     previousJobId: string | null;
     printSettings: PrintSettings;
     orientation?: OrientationChoice | null;
+    copies?: number;
     files: Array<{ kind: 'stl' | 'view'; name: string; size: number }>;
   },
   id = randomUUID()
@@ -142,6 +143,7 @@ export function createJob(
         previousJobId: input.previousJobId,
         printSettings: input.printSettings,
         orientation: input.orientation ?? null,
+        copies: input.copies ?? 1,
       })
       .run();
     db.insert(jobHistory)
@@ -154,6 +156,7 @@ export function createJob(
     logActivity(db, deps.now(), `team:${input.teamId}`, 'job.uploaded', id, {
       number,
       title: input.title,
+      ...(input.copies && input.copies > 1 ? { copies: input.copies } : {}),
     });
     return getJob(db, id);
   })();
@@ -241,6 +244,7 @@ export function teamJobView(db: PortalDb, job: JobRow) {
     previousJobId: job.previousJobId,
     printSettings: job.printSettings,
     orientation: job.orientation,
+    copies: job.copies,
     cancellable: canTransition(job.state, 'cancel'),
     history: jobHistoryOf(db, job.id).map((h) => ({
       state: h.state,
@@ -276,10 +280,28 @@ export function teamJobView(db: PortalDb, job: JobRow) {
 }
 export type TeamJobView = ReturnType<typeof teamJobView>;
 
+/**
+ * A print a demo can approve without opening it (BUILD_SPEC 12.15): it passed every
+ * check, its chosen orientation sliced, the AI raised nothing, supports aren't off and
+ * the team left no note to read. Same warnings as the approval card shows.
+ */
+export function cleanForApproval(job: JobRow): boolean {
+  const r = job.checkReport;
+  if (job.state !== 'awaiting_approval' || !r?.rulesPass) return false;
+  const chosen = r.candidates.find((c) => c.id === (job.chosenCandidateId ?? r.chosenId));
+  return (
+    !!chosen?.ok &&
+    !(r.ai?.flags ?? []).length &&
+    job.printSettings?.supports !== 'off' &&
+    !job.studentNote.trim()
+  );
+}
+
 /** Demos see everything about a job. */
 export function demoJobView(db: PortalDb, job: JobRow) {
   return {
     ...job,
+    clean: cleanForApproval(job),
     cancellable: canTransition(job.state, 'cancel'),
     requeueable: canTransition(job.state, 'requeue'),
     recheckable: canTransition(job.state, 'recheck'),

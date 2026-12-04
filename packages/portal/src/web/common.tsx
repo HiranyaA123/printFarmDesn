@@ -1,6 +1,8 @@
 // Pieces shared by the team and demo portals.
 import { useEffect, useState, type ReactNode } from 'react';
 import type { JobState } from '@print-farm/shared';
+import type { CourseSettings } from '@print-farm/shared/course';
+import { api } from './api.ts';
 
 export const STATE_LABEL: Record<JobState, string> = {
   uploaded: 'Waiting for checks',
@@ -212,3 +214,52 @@ export function Header({
     </header>
   );
 }
+
+// ---------- course settings (BUILD_SPEC 12.15) ----------
+let courseCache: Promise<CourseSettings> | null = null;
+/** Where to collect, deadlines and design tips; loaded once per page (reload after saving). */
+export function loadCourse(fresh = false): Promise<CourseSettings> {
+  if (!courseCache || fresh)
+    courseCache = api<CourseSettings>('/api/course').catch((e: Error) => {
+      courseCache = null;
+      throw e;
+    });
+  return courseCache;
+}
+export function useCourse(): CourseSettings | null {
+  const [course, setCourse] = useState<CourseSettings | null>(null);
+  useEffect(() => {
+    loadCourse().then(setCourse, () => undefined);
+  }, []);
+  return course;
+}
+
+/** "in 3 days", "in 5 hours", "2 days ago". */
+export function fromNow(iso: string, now = Date.now()): string {
+  const ms = Date.parse(iso) - now;
+  const abs = Math.abs(ms);
+  const unit =
+    abs >= 2 * 86_400_000
+      ? `${Math.round(abs / 86_400_000)} days`
+      : abs >= 2 * 3_600_000
+        ? `${Math.round(abs / 3_600_000)} hours`
+        : `${Math.max(1, Math.round(abs / 60_000))} minutes`;
+  return ms >= 0 ? `in ${unit}` : `${unit} ago`;
+}
+
+/** A short day and time, e.g. "Tue 3 Dec, 3:40 pm". */
+export const formatDay = (iso: string) =>
+  new Intl.DateTimeFormat('en-AU', {
+    timeZone: 'Australia/Sydney',
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(new Date(iso));
+
+/** Hours and minutes of printing, e.g. "3 h 20 min". */
+export const formatHours = (minutes: number) => {
+  const m = Math.round(minutes);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
+};

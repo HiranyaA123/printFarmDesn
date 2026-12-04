@@ -635,3 +635,37 @@ These come from the project owner and **override the sections they mention**. Wh
 - **Parts leave only by the front:** a fixed **clearing bay** clamped to the frame in the bottom of the printer, with left, right and back walls about 3 mm from the plate edge and an open front onto the ramp lip. The bed parks inside it to be cleared (`clearing.parkZMm`, below any print). Walls can't go on the plate or the bed, because the toolhead would hit them. The pusher blade is plough-shaped, parts are pushed only toward the front, and the camera's clear check covers the bay walls.
 - **Toolhead pushing** (the printer pushes parts with its own toolhead) is kept as a fallback for low parts at the back only.
 - Numbers, steps and the measurement list: `PLATE_CLEARING_PLAN.md`. Everything unmeasured is in VERIFY.md.
+
+### 12.15 Helping teams and demos: settings page, fair queue, estimates, copies (2026-12-04)
+Built after comparing with the old booking site (its printing features only).
+- **Settings page for demos** (demo portal → Settings), stored in the portal database (`settings` table, key `course`; zod-checked; every save is in the activity log). It holds:
+  - where teams collect their parts, how many hours they have to collect (default 48), and a note;
+  - course deadlines (name and date);
+  - the design tips shown to teams (starter tips included, all editable);
+  - the most copies of one part per upload (default 10, at most 20);
+  - whether the practice team is shown.
+- **Fair queue:** teams take turns. Every team's oldest approved print comes before any team's second, and so on; within a round the earlier approval goes first, and ties keep their order. The portal hands the farm its queue in this order, so the dispatcher needs no change. Practice prints are never handed out.
+- **Queue place and "ready by about…":** each queued print shows its place and an estimate. Each job, in fair order, goes to the printer free first: its slicer time × copies, plus 5 minutes to start and 20 to clear (`START_MINUTES`, `CLEAR_MINUTES` in `shared/src/course.ts`). The estimate errs late, because plates hold several parts. It is only made from a farm report under 5 minutes old, and it skips paused, turned-off and offline printers.
+  - A print estimated after a coming deadline warns the team: "may not be ready before …".
+  - Demos see on Approvals how the queue stands against the next three deadlines.
+  - Teams see the queue length and the next deadline on their prints page and when uploading.
+- **Copies:** a team asks for 1 to `maxCopies` copies in one upload (`jobs.copies`). The farm's check adds a `copies_fit` rule (all copies on one plate together, each with a tag), and the plate planner keeps a job's copies together (`planWholeJobs`): a job whose copies don't all fit waits for the next plate. Each job is claimed once, whatever its copies. Estimates, usage and parts count copies.
+- **Collection:** a ready print tells the team where to collect it and by when. Past the window it says "please collect it as soon as possible". The Ready shelf marks overdue parts, and demos get an alert naming the teams.
+- **Teams & usage:** a sortable table of every team's uploads, prints in progress, done, parts, failed, rejected, needs changes, cancelled, plastic (g) and print hours, plus a CSV download (`/api/demo/usage.csv`). Cells are quoted and formula-like text is defused. Finished prints count once and practice is left out. Teams see their own totals.
+- **Approve all with no warnings:** one button approves the prints the demo can see that have none of the approval card's warnings. "No warnings" means the checks passed, the chosen orientation sliced, there are no AI flags, supports aren't off, and there is no team note. Only the ids on screen are sent, and each is checked again on the server.
+- **Practice team `0P`** for lectures, at the end of the team list as "Practice team (never printed)". Its uploads are checked like real ones and can be approved, but they are never sent to a printer and never counted. Demos clear it (PIN, prints and files) from Settings.
+- **Design tips page** for teams, linked from the header and the upload page.
+
+### 12.16 Opening animation and design-tip pictures (2026-12-04)
+- **Opening animation** on the team and demo sites (`packages/portal/src/web/wing.tsx`): a minimal silhouette motion graphic of the morphing wing. The owner rejected a first detailed cartoon version (ribs, servos, build plate) the same day as not classy enough.
+  - **The scene:** a near-black screen. A faint outline of the wing appears, like a slicer preview.
+  - **The print:** the wing is printed layer by layer, rising from a thin bed line. A glowing scan line marks the current layer across the part, with the nozzle sweeping along it, and fine layer lines show until it finishes.
+  - **The wing:** the finished UNSW-yellow silhouette is one solid piece (the owner preferred it without a seam between the rigid front and the tail). Its trailing edge morphs smoothly: droop, lift, settle.
+  - **The airflow:** dotted lines flow past the wing and bend with it.
+  - **The title:** "UNSW · DESN1000", then "MORPHING WING" resolving letter by letter, a yellow rule, and "Print Farm" ("Print Farm · Demo portal" on the demo site).
+  - **Length:** about 5½ seconds, then it fades out.
+  - **When it plays:** once per browser session on each site; adding `?intro` to the address replays it (e.g. in a lecture). Visitors who ask their system for reduced motion never see it.
+  - **Skipping:** a click, Escape, Enter, Space or the Skip button.
+  - **How it's built:** inline SVG with CSS and SVG animation. The outline is one path whose shapes share the same commands, so the browser morphs between them. There are no images, video or new libraries.
+- **Design tips page:** the same silhouette, black on white with its airflow, gently morphs at the top. Each tip has a picture from a fixed set (`TIP_ICONS`: ruler and part, layers and a load, thin wall, peg and hole, overhang with supports, several copies, morphing wing, 3D printer, light bulb), chosen per tip on the Settings page. Starter tips saved before pictures existed keep the picture they were written with; any other tip gets the light bulb.
+

@@ -4,7 +4,8 @@ import { z } from 'zod';
 import { JOB_EVENTS, JOB_STATES } from './job-state.ts';
 
 /** Team codes are a stream number then a team letter, e.g. "4L". The allowed set is config. */
-export const teamCodeSchema = z.string().regex(/^[1-9][A-Z]$/, 'Team codes look like "4L".');
+/** "0P" is the practice team for lectures (BUILD_SPEC 12.15); its prints never reach a printer. */
+export const teamCodeSchema = z.string().regex(/^(?:[1-9][A-Z]|0P)$/, 'Team codes look like "4L".');
 export type TeamCode = z.infer<typeof teamCodeSchema>;
 
 export function teamCodes(streams: number[], letters: string): TeamCode[] {
@@ -47,6 +48,7 @@ export const ruleResultSchema = z.object({
     'print_time',
     'filament',
     'support_share',
+    'copies_fit', // all of a job's copies fit on one plate (BUILD_SPEC 12.15)
   ]),
   pass: z.boolean(),
   value: z.number().optional(),

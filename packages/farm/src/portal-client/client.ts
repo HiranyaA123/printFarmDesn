@@ -20,6 +20,8 @@ const workSchema = z.object({
       files: z.array(z.string()),
       printSettings: printSettingsSchema.nullable().optional(),
       orientation: orientationChoiceSchema.nullable().optional(),
+      /** How many of the part to print together (BUILD_SPEC 12.15). */
+      copies: z.number().int().min(1).max(50).default(1),
     })
   ),
   queued: z.array(
@@ -32,6 +34,7 @@ const workSchema = z.object({
       checkReport: checkReportSchema.nullable(),
       printSettings: printSettingsSchema.nullable().optional(),
       orientation: orientationChoiceSchema.nullable().optional(),
+      copies: z.number().int().min(1).max(50).default(1),
       files: z.array(z.string()).default([]),
     })
   ),
